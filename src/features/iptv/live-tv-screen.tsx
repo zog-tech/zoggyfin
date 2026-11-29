@@ -75,7 +75,7 @@ import {
 import { useRootScreenOptions } from '@/lib/stack-options';
 import { useTabBottomPadding } from '@/lib/tab-bar-inset';
 import { toast } from '@/lib/toast';
-import { useDebounced } from '@/lib/use-debounced';
+import { useSearchText } from '@/lib/use-search-text';
 import { features, isNativeTV, isTV } from '@/platform/tv';
 import { isTvModern } from '@/platform/tv-look-now';
 import { usePlayerStore } from '@/player';
@@ -120,13 +120,15 @@ export function LiveTvScreen() {
   const picked = pick && pick.view === liveView ? pick.key : null;
   const setPicked = useCallback((key: string) => setPick({ view: liveView, key }), [liveView]);
 
-  // Search: the field text, and (TV and wide windows) the open Search entry.
-  const [text, setText] = useState('');
+  // Search: the field (it owns its text, so a key press does not render this page) and
+  // (TV and wide windows) the open Search entry.
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const search = useSearchText(120, field);
+  const { query, hasText, clear: clearSearch } = search;
   const [searchOpen, setSearchOpen] = useState(false);
   const [fieldFocused, setFieldFocused] = useState(false);
   const [providerSheetOpen, setProviderSheet] = useState(false);
-  const query = useDebounced(text.trim(), 120);
-  const searching = searchOpen || !!text.trim();
+  const searching = searchOpen || hasText;
 
   const wide = l.tv || l.bp !== 'compact';
   // TV: the focused channel's details beside the list.
@@ -229,7 +231,6 @@ export function LiveTvScreen() {
   });
 
   // Search entry, field and Back.
-  const field = useRef<ComponentRef<typeof TextInput>>(null);
   const searchEntry = useRef<ComponentRef<typeof View> | null>(null);
   const openSearch = useCallback(() => {
     setSearchOpen(true);
@@ -239,10 +240,10 @@ export function LiveTvScreen() {
   }, []);
   const closeSearch = useCallback(() => {
     setSearchOpen(false);
-    setText('');
+    clearSearch();
     field.current?.blur();
     if (isTV) setTimeout(() => focusView(searchEntry.current), 60);
-  }, []);
+  }, [clearSearch]);
   // TV: Back leaves the search (the keyboard closes first, by itself).
   useTvBack(isTV && searchOpen, closeSearch);
   // "Search channels" in the player's channel list: the player closed and left a request.
@@ -254,10 +255,10 @@ export function LiveTvScreen() {
   const pickGroup = useCallback(
     (key: string) => {
       setSearchOpen(false);
-      setText('');
+      clearSearch();
       setPicked(key);
     },
-    [setPicked],
+    [setPicked, clearSearch],
   );
   const openSection = useCallback((x: LiveTvSection) => {
     if (providerId) router.push(x.href(group, providerId));
@@ -265,9 +266,9 @@ export function LiveTvScreen() {
   const openProviders = useCallback(() => router.push(providersHref(group)), [group]);
   const switchProvider = useCallback((id: string) => {
     setSearchOpen(false);
-    setText('');
+    clearSearch();
     iptv.setActive(id);
-  }, []);
+  }, [clearSearch]);
 
   // Xtream: now and next load for the rows on screen (in a merged list, per provider).
   const providerRef = useRef(providerId);
@@ -371,10 +372,9 @@ export function LiveTvScreen() {
     <View style={[s.field, where === 'column' && s.fieldColumn, isTV && fieldFocused && s.fieldFocusedTV]}>
       <Icon name="magnifyingglass" size={scaled(iconSize.sm)} color={c.text3} />
       <TextInput
-        ref={field}
+        key={search.fieldKey}
+        {...search.inputProps}
         autoFocus={isTV && where === 'column'}
-        value={text}
-        onChangeText={setText}
         onFocus={() => {
           setFieldFocused(true);
           if (wide) setSearchOpen(true);
@@ -391,8 +391,8 @@ export function LiveTvScreen() {
         accessibilityLabel="Search channels by name or number"
         returnKeyType="search"
       />
-      {text ? (
-        <Touchable onPress={() => setText('')} hitSlop={10} radius={10} accessibilityRole="button" accessibilityLabel="Clear search">
+      {hasText ? (
+        <Touchable onPress={clearSearch} hitSlop={10} radius={10} accessibilityRole="button" accessibilityLabel="Clear search">
           <Icon name="xmark.circle.fill" size={scaled(iconSize.sm)} color={c.text3} />
         </Touchable>
       ) : null}
@@ -465,12 +465,12 @@ export function LiveTvScreen() {
 
   // Recent searches: under the field while there is no query.
   const recentChips =
-    searching && !text.trim() && recentSearches.length ? (
+    searching && !hasText && recentSearches.length ? (
       <View style={s.recent}>
         <Text style={s.recentTitle}>RECENT SEARCHES</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chips} contentContainerStyle={[s.chipsContent, chipRowTV()]}>
           {recentSearches.map((q) => (
-            <Chip key={q} label={q} icon="clock.arrow.circlepath" onPress={() => setText(q)} accessibilityLabel={`Search again for ${q}`} />
+            <Chip key={q} label={q} icon="clock.arrow.circlepath" onPress={() => search.set(q)} accessibilityLabel={`Search again for ${q}`} />
           ))}
           <Chip label="Clear" onPress={() => iptv.clearSearches(liveView)} accessibilityLabel="Clear recent searches" />
         </ScrollView>
@@ -506,7 +506,9 @@ export function LiveTvScreen() {
 
   const empty: { icon: IconName; title: string; text: string } = searching
     ? query
-      ? { icon: 'magnifyingglass', title: `No channels match "${query}"`, text: 'Check the spelling, or search for the channel number.' }
+      ? !all && !view.searchReady
+        ? { icon: 'magnifyingglass', title: 'Getting search ready', text: 'The channel list is almost ready. The results show in a moment.' }
+        : { icon: 'magnifyingglass', title: `No channels match "${query}"`, text: 'Check the spelling, or search for the channel number.' }
       : { icon: 'magnifyingglass', title: 'Search channels', text: 'Type part of a channel name, or its number. The results show as you type.' }
     : groupKey === FAVOURITES_GROUP
       ? {

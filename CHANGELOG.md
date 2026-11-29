@@ -394,6 +394,12 @@ first commit to today. All of it was built in the first weeks of the project.
 
 ### Fixed
 
+- **Typing in a search field no longer waits for the results.** The search fields of Live TV,
+  Films and Series, and the Search tab keep their own text, so each letter shows at once and only
+  the results wait for the page. On a TV stick, Live TV used to load the whole channel list and
+  build its search in one piece before the field took keys again; the search is now built a step
+  at a time, and the screen says "Getting search ready" until it is done. The player log gets the
+  time of each search and of the channel list load (counts only, never the words).
 - **iPhone: a song that would not start until play was pressed again.** The app sends play
   before a song is ready. Once the song turned ready, the iOS player could keep waiting to play
   (more often on a weak connection) and sent no status while it waited, so the app's start check

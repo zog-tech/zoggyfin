@@ -8,6 +8,7 @@ import { Platform } from 'react-native';
 
 import { useSessionStore } from '@/auth/session-store';
 import { createKeyedGate } from '@/lib/async-gate';
+import { diag } from '@/lib/diag-store';
 import { randomId } from '@/lib/id';
 import { tsBridge } from '@/native/ts-bridge';
 import { isDesktop } from '@/platform/desktop';
@@ -24,7 +25,7 @@ import { ALL_PROVIDERS, moveInOrder, type ProviderChannel, resolveActive, splitP
 import { parseM3u } from './m3u';
 import { dropProgrammeIndex } from './programme-files';
 import { migrateChannelsFile, migrateGuide } from './migrate';
-import { buildSearchIndex, EMPTY_RECENT_SEARCHES, rememberSearch, type RecentSearches } from './search';
+import { buildSearchIndexInSteps, EMPTY_RECENT_SEARCHES, rememberSearch, type RecentSearches } from './search';
 import { readSecrets, removeSecrets, writeSecrets } from './secrets';
 import {
   EMPTY_DATA,
@@ -44,6 +45,7 @@ import {
   setIptvState,
 } from './store';
 import { liveStreamFor, type StreamPlatform } from './stream-url';
+import { yieldToEventLoop } from './text-stream';
 import { transport } from './transport';
 import { MAX_JSON_BYTES, MAX_LIST_BYTES } from './transport-types';
 import {
@@ -203,15 +205,33 @@ async function fetchChannels(record: ProviderRecord, secrets: ProviderSecrets): 
  * live channels. The cache file keeps the whole list.
  */
 function showChannels(id: string, entries: Channel[]): void {
+  const started = Date.now();
   const split = providerById(id)?.kind === 'm3u' ? splitM3uVod(entries) : { live: entries, vod: null };
   setM3uVod(id, split.vod);
   const channels = split.live;
-  patchData(id, { status: 'ready', channels, index: buildSearchIndex(channels), error: null, refreshing: false });
+  // The list shows at once; search waits for the index, which is built a step at a time.
+  patchData(id, { status: 'ready', channels, index: null, error: null, refreshing: false });
+  void indexChannels(id, channels);
+  diag('iptv', 'list-show', { ms: Date.now() - started, size: entries.length });
   // The favourites and recents keep a snap of their channels for "All providers" (new name, new logo).
   const lists = iptvState().lists[id] ?? loadLists(id);
   const next = withSnaps(lists, channels);
   if (next !== lists || !iptvState().lists[id]) setIptvState({ lists: { ...iptvState().lists, [id]: next } });
   if (next !== lists) saveLists(id, next);
+}
+
+/**
+ * Builds the search index of a shown list without blocking the thread for
+ * long (a 100k list took seconds in one piece on a TV stick, and the search
+ * field could not take keys meanwhile). A list replaced meanwhile drops it.
+ */
+async function indexChannels(id: string, channels: readonly Channel[]): Promise<void> {
+  const started = Date.now();
+  const shown = () => iptvState().data[id]?.channels === channels;
+  const index = await buildSearchIndexInSteps(channels, yieldToEventLoop, () => !shown());
+  if (!index || !shown()) return;
+  patchData(id, { index });
+  diag('iptv', 'list-index', { ms: Date.now() - started, size: channels.length });
 }
 
 /** The number of live channels shown for a provider. */
@@ -309,9 +329,11 @@ export async function channelsWhenLoaded(id: string): Promise<readonly Channel[]
 
 async function readSaved(id: string): Promise<void> {
   const token = listGate.begin(id);
+  const started = Date.now();
   const raw = await iptvFiles.read(channelsPath(id));
   // A refresh, an edit or a sync reload began during the read: the file may be of the old list.
   if (!listGate.current(id, token) || !providerById(id)) return;
+  const read = Date.now();
   let file: ChannelsFile | null = null;
   if (raw) {
     try {
@@ -320,6 +342,8 @@ async function readSaved(id: string): Promise<void> {
       file = null;
     }
   }
+  // The player log: how long the saved list took to read and to parse (one block on the JS thread).
+  diag('iptv', 'list-read', { readMs: read - started, parseMs: Date.now() - read, chars: raw?.length ?? 0, size: file?.channels.length ?? 0 });
   if (file && file.channels.length) {
     showChannels(id, file.channels);
     void loadGuide(id, false);
