@@ -48,7 +48,7 @@ import { formatDuration } from '@/lib/format';
 import { useOpenItem } from '@/lib/navigation';
 import { useRootScreenOptions } from '@/lib/stack-options';
 import { useOffline } from '@/lib/online';
-import { useDebounced } from '@/lib/use-debounced';
+import { useSearchText } from '@/lib/use-search-text';
 import { isTV } from '@/platform/tv';
 import { isTvModern } from '@/platform/tv-look-now';
 import { usePlayer } from '@/player';
@@ -76,8 +76,6 @@ import { useTabBottomPadding } from '@/lib/tab-bar-inset';
 const RECENT_KEY = 'search.recent';
 const PLACEHOLDER = 'Movies, shows, music, people';
 const ownField = Platform.OS === 'web' || isTV;
-/** Android TV: the app's own field is not controlled (voice typing, see the TextInput). */
-const ownedField = ownField && Platform.OS === 'android';
 /**
  * TV Modern (design system §7.22): a 72 u field whose focus is a white
  * border, the filters and the genre as a one-line text toolbar (no chips),
@@ -94,11 +92,14 @@ export default function SearchScreen() {
   const root = useRootScreenOptions({ bar: !ownField });
   // In the Library stack when an extension tab takes the place of Search on this phone (lib/tab-destination.ts).
   const pushed = useTabRootPlace('(search)', 'search');
-  const [text, setText] = useState('');
+  // The field owns its text: a key press does not render this screen (use-search-text.ts).
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const field = useSearchText(sizes.searchDebounce, inputRef);
+  const hasText = field.hasText;
   const [filter, setFilter] = useState<SearchFilter>('all');
   // A movie and show genre (its name): the search keeps to it, and with no words lists it.
   const [genre, setGenre] = useState<string | null>(null);
-  const term = useDebounced(text.trim(), sizes.searchDebounce);
+  const term = field.query;
   const q = useSearch(term, genre ?? undefined);
   const offline = useOffline();
   const genreList = browseGenres(useVideoGenres(!offline).data);
@@ -120,7 +121,6 @@ export default function SearchScreen() {
   const top = filter === 'all' && term.length >= 2 ? topResult(sections) : null;
   const [recentVersion, setRecentVersion] = useState(0);
   const searchRef = useRef<SearchBarCommands>(null);
-  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   // TV Modern: the field's focus border (a text field is not a Touchable, so it has no focus mark).
   const [fieldFocused, setFieldFocused] = useState(false);
   const player = usePlayer();
@@ -163,14 +163,8 @@ export default function SearchScreen() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const recent = useMemo(() => readJson<string[]>(RECENT_KEY, []), [active, recentVersion]);
 
-  // Android: the field owns its text (see `fieldKey`); a new text from the app builds the field again with it.
-  const [fieldKey, setFieldKey] = useState(0);
-  const setFieldText = (t: string) => {
-    setText(t);
-    if (ownedField) setFieldKey((k) => k + 1);
-  };
   const applyRecent = (r: string) => {
-    setFieldText(r);
+    field.set(r);
     searchRef.current?.setText(r);
   };
 
@@ -198,8 +192,8 @@ export default function SearchScreen() {
                 hideWhenScrolling: false,
                 tintColor: c.accent,
                 textColor: c.text,
-                onChangeText: (e) => setText(e.nativeEvent.text),
-                onCancelButtonPress: () => setText(''),
+                onChangeText: (e) => field.change(e.nativeEvent.text),
+                onCancelButtonPress: () => field.change(''),
                 onSearchButtonPress: remember,
               },
         }}
@@ -216,12 +210,11 @@ export default function SearchScreen() {
             <View style={MODERN ? [s.field, s.fieldModern, fieldFocused && s.fieldFocusedModern] : s.field}>
               <Icon name="magnifyingglass" size={MODERN ? u(30) : scaled(iconSize.sm)} color={c.text3} />
               <TextInput
-                key={fieldKey}
-                ref={inputRef}
-                // Android: not controlled. The keyboard's voice typing streams its words as a
-                // composition; a controlled value written back late (a slow TV JS thread) replaced it.
-                {...(ownedField ? { defaultValue: text } : { value: text })}
-                onChangeText={setText}
+                key={field.fieldKey}
+                // Not controlled. A controlled value waits for the JS thread on every key press, and on
+                // Android the keyboard's voice typing streams its words as a composition that a value
+                // written back late (a slow TV JS thread) replaced.
+                {...field.inputProps}
                 placeholder={PLACEHOLDER}
                 placeholderTextColor={c.text3}
                 selectionColor={c.accent}
@@ -235,25 +228,25 @@ export default function SearchScreen() {
                 {...(MODERN ? { onFocus: () => setFieldFocused(true), onBlur: () => setFieldFocused(false) } : null)}
               />
               {/* TV Modern: no round clear glyph; Cancel beside the field clears. */}
-              {text && !MODERN ? (
-                <Touchable onPress={() => setFieldText('')} hitSlop={10} radius={10} accessibilityRole="button" accessibilityLabel="Clear search">
+              {hasText && !MODERN ? (
+                <Touchable onPress={field.clear} hitSlop={10} radius={10} accessibilityRole="button" accessibilityLabel="Clear search">
                   <Icon name="xmark.circle.fill" size={scaled(iconSize.sm)} color={c.text3} />
                 </Touchable>
               ) : null}
             </View>
-            {text && MODERN ? (
+            {hasText && MODERN ? (
               <Button
                 title="Cancel"
                 variant="text"
                 onPress={() => {
-                  setFieldText('');
+                  field.clear();
                   inputRef.current?.blur();
                 }}
               />
-            ) : text ? (
+            ) : hasText ? (
               <Touchable
                 onPress={() => {
-                  setFieldText('');
+                  field.clear();
                   inputRef.current?.blur();
                 }}
                 radius={8}

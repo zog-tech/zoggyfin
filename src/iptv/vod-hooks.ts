@@ -4,6 +4,7 @@
  */
 import { useEffect, useMemo } from 'react';
 
+import { timedSearch } from '@/lib/search-timing';
 import { usePlayer } from '@/player';
 
 import { bindSession } from './manager';
@@ -96,7 +97,11 @@ export function useVodSearch(providerId: string | null, kind: VodKind, query: st
   useEffect(() => {
     if (providerId && active) void loadAll(providerId, kind);
   }, [providerId, kind, active]);
-  const results = useMemo(() => (active && all.data.index ? searchTitles(all.data.index, query) : []), [active, all.data.index, query]);
+  const results = useMemo(() => {
+    const index = all.data.index;
+    if (!active || !index) return [];
+    return timedSearch(kind, index.folded.length, () => searchTitles(index, query));
+  }, [active, all.data.index, query, kind]);
   return { status: all.status, error: all.error, results };
 }
 

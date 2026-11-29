@@ -45,6 +45,38 @@ export function buildSearchIndex(channels: readonly Channel[]): SearchIndex {
   };
 }
 
+/** How many channels `buildSearchIndexInSteps` folds between two yields. */
+export const INDEX_STEP = 2000;
+
+/**
+ * The same index as `buildSearchIndex`, built a step at a time: `yieldNow`
+ * runs after each step, so a slow device (a TV stick) can draw and take key
+ * presses while a list of 100k channels is folded. `stale` stops the work
+ * when the list it was for is gone (null result).
+ */
+export async function buildSearchIndexInSteps(
+  channels: readonly Channel[],
+  yieldNow: () => Promise<void>,
+  stale: () => boolean = () => false,
+  step: number = INDEX_STEP,
+): Promise<SearchIndex | null> {
+  const folded: string[] = new Array(channels.length);
+  const numbers: string[] = new Array(channels.length);
+  for (let start = 0; start < channels.length; start += step) {
+    const end = Math.min(channels.length, start + step);
+    for (let i = start; i < end; i++) {
+      const c = channels[i];
+      folded[i] = ` ${foldText(c.name)} `;
+      numbers[i] = c.number !== undefined && c.number !== null ? String(c.number) : '';
+    }
+    if (end < channels.length) {
+      await yieldNow();
+      if (stale()) return null;
+    }
+  }
+  return { channels, folded, numbers };
+}
+
 /** The number of match steps (see the module comment). */
 const STEPS = 5;
 

@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
+import { timedSearch } from '@/lib/search-timing';
 import { usePlayer } from '@/player';
 
 import { channelHolds } from './channel-holds';
@@ -203,13 +204,17 @@ export function useMergedSearch(enabled: boolean, query: string): { results: Pro
   }, [active]);
   return useMemo(() => {
     if (!active) return { results: [], loading: false };
-    const per = order.map((providerId) => {
-      const index = data[providerId]?.index;
-      return { providerId, hits: index ? searchChannelsRanked(index, query, MERGED_SEARCH_LIMIT) : [] };
-    });
+    const size = order.reduce((n, id) => n + (data[id]?.index?.channels.length ?? 0), 0);
+    const per = timedSearch('merged', size, () =>
+      order.map((providerId) => {
+        const index = data[providerId]?.index;
+        return { providerId, hits: index ? searchChannelsRanked(index, query, MERGED_SEARCH_LIMIT) : [] };
+      }),
+    );
+    // A list still loading, or shown with its search index still being built.
     const loading = order.some((id) => {
       const st = data[id]?.status ?? 'idle';
-      return st === 'idle' || st === 'loading';
+      return st === 'idle' || st === 'loading' || (st === 'ready' && !data[id]?.index);
     });
     return { results: mergeSearchHits(per, MERGED_SEARCH_LIMIT), loading };
   }, [active, order, data, query]);
@@ -234,16 +239,21 @@ export function useChannelLists(providerId: string | null): ChannelLists {
   return useIptvStore((s) => (providerId ? (s.lists[providerId] ?? EMPTY_LISTS) : EMPTY_LISTS));
 }
 
-/** The groups (Favourites and Recently watched first) and the channels of the picked group, or the search hits. */
-export function useChannelView(providerId: string | null, group: string, query: string): { groups: GroupView[]; channels: Channel[] } {
+/**
+ * The groups (Favourites and Recently watched first) and the channels of the
+ * picked group, or the search hits. `searchReady` is false while a shown list
+ * still builds its search index (a search then has no hits yet).
+ */
+export function useChannelView(providerId: string | null, group: string, query: string): { groups: GroupView[]; channels: Channel[]; searchReady: boolean } {
   const data = useChannels(providerId);
   const lists = useChannelLists(providerId);
   const groups = useMemo(() => buildGroups(data.channels, lists), [data.channels, lists]);
   const channels = useMemo(() => {
-    if (query.trim() && data.index) return searchChannels(data.index, query, 300);
+    const index = data.index;
+    if (query.trim()) return index ? timedSearch('channels', index.channels.length, () => searchChannels(index, query, 300)) : NO_CHANNELS;
     return channelsInGroup(data.channels, lists, group);
   }, [data.channels, data.index, lists, group, query]);
-  return { groups, channels };
+  return { groups, channels, searchReady: data.status !== 'ready' || !!data.index };
 }
 
 /** Channels by guide id, built once per loaded list and guide names. */
@@ -257,6 +267,7 @@ function byGuideId(channels: readonly Channel[], names: Record<string, string> |
 }
 
 const NO_HITS: ProgrammeHit[] = [];
+const NO_CHANNELS: Channel[] = [];
 
 /**
  * Programmes on now or soon whose title matches the search: one provider
@@ -293,7 +304,8 @@ export function useProgrammeSearch(liveView: string | null, query: string): Prog
       sources.push({ providerId: id, programmes: slice.programmes, channelsByGuideId: byGuideId(channels, guideNames[id]) });
     }
     if (!sources.length) return NO_HITS;
-    const hits = searchProgrammes(sources, query, now);
+    const size = sources.reduce((n, x) => n + x.programmes.length, 0);
+    const hits = timedSearch('programmes', size, () => searchProgrammes(sources, query, now));
     return hits.length ? hits : NO_HITS;
   }, [active, ids, slices, data, guideNames, query, now]);
 }

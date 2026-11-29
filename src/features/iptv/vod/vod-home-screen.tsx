@@ -5,7 +5,7 @@
  * (or the first category) takes the focus when the page opens.
  */
 import { router, Stack } from 'expo-router';
-import { type ComponentRef, useCallback, useMemo, useRef, useState } from 'react';
+import { type ComponentRef, useCallback, useMemo, useRef } from 'react';
 import { ActivityIndicator, FlatList, Text, TextInput, View } from 'react-native';
 
 import { Button } from '@/components/button';
@@ -30,7 +30,7 @@ import {
 } from '@/iptv';
 import { useTvPageScroll } from '@/features/tv/page-scroll';
 import { toast } from '@/lib/toast';
-import { useDebounced } from '@/lib/use-debounced';
+import { useSearchText } from '@/lib/use-search-text';
 import { isTV } from '@/platform/tv';
 import { isTvModern } from '@/platform/tv-look-now';
 import { createStyles, type AppTheme, font, iconSize, radius, scaled, sizes, spacing, type, useLayout, useStyles, useTheme, webInput } from '@/theme';
@@ -56,8 +56,9 @@ export function VodHomeScreen({ kind, providerId: wanted }: { kind: VodKind; pro
   const labels = LABELS[kind];
   const cats = useVodCategories(pid, kind);
   const lists = useVodLists(pid);
-  const [text, setText] = useState('');
-  const query = useDebounced(text.trim(), 200);
+  // The field owns its text: a key press does not render this page.
+  const field = useSearchText(200);
+  const query = field.query;
   const search = useVodSearch(pid, kind, query);
 
   const resume = useMemo(() => continueWatching(lists, kind === 'film' ? 'film' : 'episode').map(tileOfPosition), [lists, kind]);
@@ -95,8 +96,8 @@ export function VodHomeScreen({ kind, providerId: wanted }: { kind: VodKind; pro
       <View style={s.field}>
         <Icon name="magnifyingglass" size={scaled(iconSize.sm)} color={c.text3} />
         <TextInput
-          value={text}
-          onChangeText={setText}
+          key={field.fieldKey}
+          {...field.inputProps}
           placeholder={labels.search}
           placeholderTextColor={c.text3}
           selectionColor={c.accent}
@@ -106,8 +107,8 @@ export function VodHomeScreen({ kind, providerId: wanted }: { kind: VodKind; pro
           accessibilityLabel={labels.search}
           returnKeyType="search"
         />
-        {text ? (
-          <Touchable onPress={() => setText('')} hitSlop={10} radius={10} accessibilityRole="button" accessibilityLabel="Clear search">
+        {field.hasText ? (
+          <Touchable onPress={field.clear} hitSlop={10} radius={10} accessibilityRole="button" accessibilityLabel="Clear search">
             <Icon name="xmark.circle.fill" size={scaled(iconSize.sm)} color={c.text3} />
           </Touchable>
         ) : null}
