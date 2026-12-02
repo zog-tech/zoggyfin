@@ -7,7 +7,10 @@ import { canAddToPlaylist } from '@/features/playlists/logic';
 import { canPlayRemotely } from '@/features/remote/logic';
 import { itemActions } from '@/registry/item-actions';
 
+import { savedName } from '@/player/audio/catalog';
+
 import { likeActionTitle } from './like-words';
+import { youtubeLink } from './youtube-link';
 
 const PLAYABLE = new Set(['Movie', 'Episode', 'Video', 'MusicVideo', 'Audio', 'AudioBook', 'MusicAlbum', 'MusicArtist', 'MusicGenre', 'Playlist', 'Series', 'Season', 'BoxSet']);
 const WATCHABLE = new Set(['Movie', 'Episode', 'Video', 'MusicVideo', 'Series', 'Season', 'BoxSet', 'AudioBook']);
@@ -123,6 +126,19 @@ export function registerBuiltinItemActions(): void {
     destructive: true,
     when: ({ item, app }) => app.downloadStatus?.(item).state === 'completed',
     run: ({ item, app }) => app.removeDownload?.(item),
+  });
+  itemActions.register({
+    id: 'builtin.shareYoutubeLink',
+    title: 'Share YouTube link',
+    icon: 'square.and.arrow.up',
+    order: 52,
+    group: 'more',
+    when: ({ item, app }) => !!app.shareLink && youtubeLink(item) !== null,
+    run: ({ item, app }) => {
+      const url = youtubeLink(item);
+      // The catalog mark is not part of the song's name.
+      if (url) return app.shareLink?.(url, savedName(item.Name) || 'YouTube link');
+    },
   });
   itemActions.register({
     id: 'builtin.sharePlaylist',

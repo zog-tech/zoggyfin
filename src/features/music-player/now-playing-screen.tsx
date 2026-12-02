@@ -18,6 +18,8 @@ import { canDownload, downloads, findDownload } from '@/downloads';
 import { TogetherPill } from '@/features/together/together-pill';
 import { TogetherSheetHost } from '@/features/together/together-sheet';
 import { useTvRemote } from '@/features/tv/use-tv-remote';
+import { shareLink } from '@/features/actions/share-link';
+import { youtubeLink } from '@/features/actions/youtube-link';
 import { openAddToPlaylist } from '@/features/playlists/add-to-playlist';
 import { useHideDevToolsButton } from '@/lib/dev-tools';
 import { itemHref } from '@/lib/navigation';
@@ -26,6 +28,7 @@ import { TurnCrossfade } from '@/native/turn-crossfade';
 import { useWindowFrame } from '@/lib/use-window-frame';
 import { KeyInput } from '@/native/key-input';
 import type { KeyPress } from '@/native/key-input-types';
+import { savedName } from '@/player/audio/catalog';
 import { artistLine } from '@/player/audio/item';
 import { currentEntry, queueSections } from '@/player/audio/queue';
 import { audioSession } from '@/player/audio/session';
@@ -34,7 +37,7 @@ import { useAudioStore } from '@/player/audio/store';
 import { useShowsPause } from '@/player/control-gate';
 import { playerState, setPlayerState, usePlayerStore } from '@/player/store';
 import { chapterAt, formatTime } from '@/player/timeline';
-import { features } from '@/platform/tv';
+import { features, isTV } from '@/platform/tv';
 import { tvKeyFromEvent } from '@/player/tv-keys';
 import { font, scriptStyle, type } from '@/theme';
 import { nearbySupported } from '@/together/nearby';
@@ -583,6 +586,7 @@ export function NowPlayingScreen() {
     );
   }
 
+  const youtubeUrl = youtubeLink(item);
   const sheetSections: SheetSection[] =
     sheet === 'speed'
       ? [
@@ -674,6 +678,9 @@ export function NowPlayingScreen() {
                             onPress: () => openTogetherSheet('music', item),
                           },
                         ]
+                      : []),
+                    ...(youtubeUrl && !isTV
+                      ? [{ key: 'youtube', label: 'Share YouTube link', icon: 'square.and.arrow.up' as const, selected: false, onPress: () => void shareLink(youtubeUrl, savedName(item.Name) || 'YouTube link') }]
                       : []),
                     { key: 'mix', label: 'Instant mix from this song', icon: 'wand.and.stars' as const, selected: false, onPress: () => void s.instantMix(item) },
                     { key: 'queue', label: 'Add to queue again', icon: 'text.append' as const, selected: false, onPress: () => void s.addToQueue(item) },
