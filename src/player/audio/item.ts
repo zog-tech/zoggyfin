@@ -10,6 +10,15 @@ export function isAudioItemLike(v: unknown): v is AudioItem {
   return !!v && typeof v === 'object' && typeof (v as { Id?: unknown }).Id === 'string';
 }
 
+/** The YouTube entry of `ProviderIds` (key matched without regard to case), or undefined. */
+export function youtubeIds(ids: BaseItemDto['ProviderIds']): Record<string, string> | undefined {
+  if (!ids || typeof ids !== 'object') return undefined;
+  for (const [key, value] of Object.entries(ids)) {
+    if (key.toLowerCase() === 'youtube' && typeof value === 'string' && value) return { [key]: value };
+  }
+  return undefined;
+}
+
 export function slimItem(item: BaseItemDto): AudioItem {
   const primary = item.ImageTags?.Primary;
   const source = item.MediaSources?.[0];
@@ -42,6 +51,8 @@ export function slimItem(item: BaseItemDto): AudioItem {
       ? { Primary: { [primary]: item.ImageBlurHashes.Primary[primary] as string } }
       : undefined,
     AlbumPrimaryImageTag: item.AlbumPrimaryImageTag,
+    // Only the YouTube id: "Share YouTube link" in the player's More sheet reads it. Optional, so queues saved before it still load.
+    ProviderIds: youtubeIds(item.ProviderIds),
     ParentBackdropItemId: item.ParentBackdropItemId,
     ParentBackdropImageTags: item.ParentBackdropImageTags?.slice(0, 1),
     Chapters: item.Chapters?.map((c) => ({ Name: c.Name, StartPositionTicks: c.StartPositionTicks })),

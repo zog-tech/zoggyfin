@@ -62,8 +62,9 @@ export interface Page {
 }
 
 /** Fields every tile needs. Image tags and blurhashes come by default. */
-// CanDelete lets a tile's action menu offer "Delete from server".
-const TILE_FIELDS: ItemFields[] = ['PrimaryImageAspectRatio', 'ChildCount', 'Trickplay', 'CanDelete'];
+// CanDelete lets a tile's action menu offer "Delete from server". ProviderIds lets it
+// offer "Share YouTube link" (the action sheet reads the YouTube id).
+const TILE_FIELDS: ItemFields[] = ['PrimaryImageAspectRatio', 'ChildCount', 'Trickplay', 'CanDelete', 'ProviderIds'];
 const IMAGE_TYPES: ImageType[] = ['Primary', 'Thumb', 'Backdrop'];
 const tile = {
   fields: TILE_FIELDS,

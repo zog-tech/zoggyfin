@@ -13,6 +13,9 @@ first commit to today. All of it was built in the first weeks of the project.
 
 ### Added
 
+- **Share the YouTube link of a song.** A song that a server plugin took from YouTube (it has a
+  `YouTube` entry in its `ProviderIds`) now has "Share YouTube link" in its action sheet and in the
+  music player's More sheet. Not on TV.
 - **Control Zoggyfin on a TV from your phone.** Zoggyfin on Android TV, Fire TV, the Mac app and a
   desktop browser now accepts remote control through your Jellyfin server. From a phone ("Play
   on…" and the Remote screen) or the Jellyfin web client of the same account you can start a film,

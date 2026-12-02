@@ -32,6 +32,7 @@ import { openTabRoot } from '@/features/extensions/tab-nav';
 import { registerBuiltinItemActions } from './builtin';
 import { openDownloadQuality } from './download-quality-store';
 import { likeDoneText } from './like-words';
+import { shareLink } from './share-link';
 
 registerBuiltinItemActions();
 
@@ -90,6 +91,7 @@ export function useItemActions(given: BaseItemDto | undefined) {
       ...(isTV
         ? null
         : {
+            shareLink,
             sharePlaylist: async (it: BaseItemDto) => {
               try {
                 const entries = await jf.getPlaylistEntries(api, userId, it.Id ?? '');
