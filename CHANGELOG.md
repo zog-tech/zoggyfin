@@ -13,6 +13,14 @@ first commit to today. All of it was built in the first weeks of the project.
 
 ### Added
 
+- **Auto mix.** With Crossfade songs on, Settings, Playback has an Auto mix switch (off by
+  default). The app then finds the tempo and the beats of the end of the current song and the
+  start of the next one, from about 45 s of each that the server sends (about 1 MB a song, kept
+  as a few numbers per song). Where both beats are clear and the tempos are close, the next song
+  starts on a beat at the current song's tempo, the volumes cross over a whole number of beats,
+  and the new song then goes back to its own tempo. Everywhere else the plain crossfade stays.
+  Off in Lite mode, at another speed, in together sessions and between songs of one album.
+
 - **Share the web link of an extension entry.** A feed entry and an entry page can carry an
   optional `shareUrl` (a public http or https page). The entry's long press menu then has "Share
   link" and the entry page has a Share button. Not on TV.
