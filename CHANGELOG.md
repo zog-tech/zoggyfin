@@ -13,6 +13,9 @@ first commit to today. All of it was built in the first weeks of the project.
 
 ### Added
 
+- **Share the web link of an extension entry.** A feed entry and an entry page can carry an
+  optional `shareUrl` (a public http or https page). The entry's long press menu then has "Share
+  link" and the entry page has a Share button. Not on TV.
 - **Share the YouTube link of a song.** A song that a server plugin took from YouTube (it has a
   `YouTube` entry in its `ProviderIds`) now has "Share YouTube link" in its action sheet and in the
   music player's More sheet. Not on TV.

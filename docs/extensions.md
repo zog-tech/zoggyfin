@@ -461,12 +461,18 @@ button that opens one of the extension's panels:
   "progress": 0.4,
   "badge": "New",
   "detail": "/api/entries/e123",
+  "shareUrl": "https://example.org/watch?v=abc",
   "media": { "id": "e123", "kind": "video", "duration": 734, "playback": "/api/entries/e123/play", "download": "/api/entries/e123/download" }
 }
 ```
 
 - `badge`: a short label (40 characters at most).
 - `detail`: answers with a detail description.
+- `shareUrl`: a public web page of the entry, for example `https://example.org/watch?v=abc`.
+  It must use `http` or `https`, hold no user name or password, and have 1000
+  characters at most. It need not be on the extension's origin. A bad value is left
+  out; the entry stays. It adds "Share link" to the long press menu. It does
+  nothing on TV.
 - `media`: `kind` is `video` (the default) or `audio`; `duration` is in seconds;
   `playback` answers with a stream description; `download` with a download
   description. Media with neither URL on the origin is left out.
@@ -698,6 +704,7 @@ Times are seconds, to 0.1 s. `duration` is not sent for a live stream, and
   "lines": ["12 min", "2 days ago"],
   "description": "Plain text.",
   "media": { "id": "e123", "kind": "video", "playback": "/api/entries/e123/play" },
+  "shareUrl": "https://example.org/watch?v=abc",
   "progress": 0.4,
   "actions": [
     {
@@ -744,6 +751,9 @@ the detail description (8 s at most) and shows:
   `resume`; "Start over" plays from 0.
 - Download when `media.download` is set, the user's downloads switch is on,
   and the device saves files (not TV and not the plain web).
+- Share when the detail has `shareUrl` (same rules as for an entry; the entry
+  page reads only the detail's own value). It opens the system share sheet with
+  the link. It does not show on TV.
 - The buttons of `actions`, in one row. The row is centred while it fits and scrolls
   sideways when it does not. A long title ends in an ellipsis. `icon` is an icon name of the app
   (`src/components/icon-names.ts`); an unknown name shows a default icon.
@@ -785,6 +795,7 @@ a card with `media` opens a menu:
 | Play from the beginning | `media.playback` is set and `progress` is more than 0 and less than 1 |
 | Open | the card has `detail` |
 | Download | `media.download` is set, the user's downloads switch is on, and the device saves files |
+| Share link | the card has `shareUrl`, and the device is not a TV (always the last row) |
 
 **Playback and downloads switches.** The `playback` and `downloads`
 permissions have a switch on the confirm screen and in Settings → Extensions.

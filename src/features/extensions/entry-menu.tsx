@@ -23,7 +23,7 @@ import { runEntryMenu } from './open-entry';
 function menuOf(extId: string, entry: FeedEntry): EntryMenuItem[] {
   const ext = getExtension(extId);
   if (!ext) return [];
-  return entryMenu(entry, { canDownload: canDownload(ext, features.downloads) });
+  return entryMenu(entry, { canDownload: canDownload(ext, features.downloads), canShare: !isTV });
 }
 
 /** True when a long press on the entry opens a menu. */

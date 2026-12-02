@@ -11,7 +11,9 @@
  * - Every URL must be on the extension's origin. A value on another origin
  *   is left out (the entry stays). `media` with no playback and no download
  *   URL left is left out.
- * - `link` is the one exception: an http(s) page that opens in the browser.
+ * - `link` and `shareUrl` are the exceptions: an http(s) page that opens in the
+ *   browser, and an http(s) page to share. `shareUrl` is read outside the
+ *   schema (`readShareUrl`): a bad value is left out and the entry stays.
  *
  * Pure, so it is unit-tested.
  */
@@ -43,6 +45,24 @@ export interface MediaRef {
   download?: string;
 }
 
+const MAX_SHARE_URL = 1000;
+
+/**
+ * A public web link to share: an absolute http(s) URL of 1000 characters at
+ * most, with no user name and no password. Anything else gives undefined.
+ */
+export function readShareUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_SHARE_URL) return undefined;
+  try {
+    const u = new URL(value);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return undefined;
+    if (u.username || u.password) return undefined;
+    return value;
+  } catch {
+    return undefined;
+  }
+}
+
 export const entrySchema = z
   .object({
     id: z.string().max(200).optional(),
@@ -68,7 +88,7 @@ const detailSchema = z.string().min(1).max(1000);
  * A feed entry after the checks. `image` is the value as sent; `imageUrl`,
  * `detail` and the `media` URLs are full URLs on the extension's origin.
  */
-export type FeedEntry = z.infer<typeof entrySchema> & { key: string; imageUrl?: string; badge?: string; detail?: string; media?: MediaRef };
+export type FeedEntry = z.infer<typeof entrySchema> & { key: string; imageUrl?: string; badge?: string; detail?: string; shareUrl?: string; media?: MediaRef };
 
 /** Reads a media reference and applies the origin rule. Null when nothing playable or savable is left. */
 export function readMediaRef(raw: unknown, baseUrl: string): MediaRef | null {
@@ -90,12 +110,14 @@ export function readEntry(raw: unknown, index: number, baseUrl: string): FeedEnt
   if (!e.success) return null;
   const link = e.data.link && /^https?:\/\//i.test(e.data.link) ? e.data.link : undefined;
   const out: FeedEntry = { ...e.data, link, imageUrl: urlOnOrigin(baseUrl, e.data.image), key: e.data.id ?? e.data.itemId ?? `${index}` };
-  const extra = raw as { badge?: unknown; detail?: unknown; media?: unknown };
+  const extra = raw as { badge?: unknown; detail?: unknown; media?: unknown; shareUrl?: unknown };
   const badge = badgeSchema.safeParse(extra.badge);
   if (badge.success) out.badge = badge.data;
   const detailPath = detailSchema.safeParse(extra.detail);
   const detail = detailPath.success ? urlOnOrigin(baseUrl, detailPath.data) : undefined;
   if (detail) out.detail = detail;
+  const shareUrl = readShareUrl(extra.shareUrl);
+  if (shareUrl) out.shareUrl = shareUrl;
   if (extra.media !== undefined) {
     const media = readMediaRef(extra.media, baseUrl);
     if (media) out.media = media;

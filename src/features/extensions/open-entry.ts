@@ -16,6 +16,7 @@ import { toast } from '@/lib/toast';
 import { features } from '@/platform/tv';
 import { playMedia } from '@/player';
 
+import { shareLink } from '@/features/actions/share-link';
 import { type EntryMenuId, type PlayableSource, playRequestOf } from './detail-view';
 import { downloadMedia } from './download-entry';
 import { entryHref, type ExtGroup, useExtGroup } from './nav';
@@ -94,6 +95,9 @@ export function runEntryMenu(extId: string, entry: FeedEntry, id: EntryMenuId, g
       return;
     case 'download':
       void downloadMedia(ext, entry);
+      return;
+    case 'share':
+      if (entry.shareUrl) void shareLink(entry.shareUrl, entry.title ?? '');
       return;
   }
 }
