@@ -897,8 +897,10 @@ class AudioSession {
         : { kind: 'plain', reason: plan.reason, bpmA: outro ? round2(outro.bpm) : null, bpmB: intro ? round2(intro.bpm) : null },
     );
     if (plan.kind !== 'beat') return;
-    const track = this.trackFor(next, plan.startB);
-    if (track) this.engine.setNext(track, true, plan.startB);
+    // A deck does not seek for a start under 0.5 s: such a song is cued at 0, and the mixer starts it earlier.
+    const cueAt = plan.startB < 0.5 ? 0 : plan.startB;
+    const track = this.trackFor(next, cueAt);
+    if (track) this.engine.setNext(track, true, cueAt);
   }
 
   /**
@@ -912,7 +914,7 @@ class AudioSession {
     const p = m.plan;
     if (this.engine.beatArmed) return true;
     if (position < p.startA - MIX_ARM_LEAD_S) return true;
-    const armed = position <= p.startA && this.engine.armBeat({ startA: p.startA, seconds: p.seconds, grid: { beatA: p.beatA, periodA: p.periodA, beatB: p.beatB, periodB: p.periodB, rate: p.rate } });
+    const armed = position <= p.startA && this.engine.armBeat({ startA: p.startA, seconds: p.seconds, startB: p.startB, grid: { beatA: p.beatA, periodA: p.periodA, beatB: p.beatB, periodB: p.periodB, rate: p.rate } });
     diag('mix', 'arm', { ok: armed, leadMs: Math.round((p.startA - position) * 1000) });
     if (armed) return true;
     this.mix = { ...m, plan: { kind: 'plain', reason: 'late' } };

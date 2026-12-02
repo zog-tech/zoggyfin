@@ -371,7 +371,7 @@ describe('AudioMixer', () => {
 describe('AudioMixer: Auto mix', () => {
   /** A at 120 BPM (beats on whole half-seconds), B at 117.6 BPM from 1.02 s: B plays 2 % fast to match. */
   const grid: LockGrid = { beatA: 0, periodA: 0.5, beatB: 1.02, periodB: 0.51, rate: 1.02 };
-  const plan = { startA: 184, seconds: 8, grid };
+  const plan = { startA: 184, seconds: 8, startB: 1.02, grid };
 
   async function playing(delayMs = 0) {
     const t = setup();
@@ -425,6 +425,20 @@ describe('AudioMixer: Auto mix', () => {
     const ramp = second.rates.filter((r) => r > 1 && r < 1.019);
     expect(ramp.length).toBeGreaterThan(5);
     expect(t.ticking()).toBe(false);
+  });
+
+  it('starts earlier when the cued song starts before its beat', async () => {
+    const { t, first, second } = await playing();
+    // A deck skips a start seek under 0.5 s: the song is cued at 0, its beat is at 0.3 s.
+    t.mixer.setNext(b, true, 0);
+    t.mixer.armBeat({ ...plan, startB: 0.3, grid: { ...grid, beatB: 0.3 } });
+    // It fires 0.3 s early (within the 50 ms test step), then the lock takes the rest.
+    t.advance(1300);
+    expect(second.playing).toBe(true);
+    expect(Math.abs(phaseError({ ...grid, beatB: 0.3 }, first.precisePosition(), second.precisePosition()) * 1000)).toBeLessThan(60);
+    t.advance(3000);
+    expect(second.playing).toBe(true);
+    expect(Math.abs(phaseError({ ...grid, beatB: 0.3 }, first.precisePosition(), second.precisePosition()) * 1000)).toBeLessThan(15);
   });
 
   it('locks the beat when the new deck starts 80 ms late, with nudges of 3 % or less', async () => {

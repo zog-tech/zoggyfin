@@ -108,6 +108,8 @@ export interface BeatStart {
   /** The current song's position when the overlap starts, and the overlap's length (seconds). */
   startA: number;
   seconds: number;
+  /** The next song's position that goes with `startA` (a beat). Its cued start may be a little earlier. */
+  startB: number;
   grid: LockGrid;
 }
 
@@ -323,7 +325,10 @@ export class AudioMixer {
    */
   armBeat(b: BeatStart): boolean {
     if (this.other.kind !== 'cued' || !this.spare || this.armed || this.beat) return false;
-    const lead = b.startA - this.active.precisePosition() - this.startLag;
+    // The cued song may start a little before its beat (a deck skips a start seek under 0.5 s):
+    // it then starts earlier by the time it takes to reach the beat.
+    const behind = Math.max(0, b.startB - this.other.start);
+    const lead = b.startA - behind / b.grid.rate - this.active.precisePosition() - this.startLag;
     if (lead < -LATE_BEATS * b.grid.periodA) {
       this.log('mix-late', { leadMs: Math.round(lead * 1000) });
       return false;
@@ -375,7 +380,7 @@ export class AudioMixer {
     if (error !== null && !run.learned) {
       // The first reading, before any nudge, is how late the new deck started (negative: late).
       run.learned = true;
-      this.startLag = Math.max(0, Math.min(MAX_START_LAG_S, this.startLag - error / 2));
+      this.startLag = Math.max(0, Math.min(MAX_START_LAG_S, this.startLag - error));
       this.log('mix-first', { errorMs: Math.round(error * 1000), lagMs: Math.round(this.startLag * 1000) });
     }
     this.moveLock({ type: 'measure', at: now, error }, error);
