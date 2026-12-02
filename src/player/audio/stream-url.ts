@@ -76,6 +76,32 @@ export function universalAudioUrl(server: StreamServer, itemId: string, profile:
   return withStreamAuth(absolute(server.baseUrl, `/Audio/${encodeURIComponent(itemId)}/universal?${q}`), server.token);
 }
 
+/** The PCM format of the Auto mix beat analysis: 16-bit mono at 11025 Hz, 22050 bytes a second. */
+export const PCM_SAMPLE_RATE = 11025;
+export const PCM_BYTES_PER_SECOND = PCM_SAMPLE_RATE * 2;
+
+/**
+ * A raw PCM piece of a song for the Auto mix beat analysis (`automix/`):
+ * GET /Audio/{id}/stream.wav as 16-bit mono at 11025 Hz, from `startSeconds`
+ * to the end of the song. Any Jellyfin server makes it with its ffmpeg. Its
+ * own play session Id matters: with none, the server can hand back a
+ * running transcode of the same song that ignores the start.
+ */
+export function pcmPieceUrl(server: StreamServer, itemId: string, o: { startSeconds: number; playSessionId: string }): string {
+  const params: Record<string, string> = {
+    AudioCodec: 'pcm_s16le',
+    AudioSampleRate: String(PCM_SAMPLE_RATE),
+    AudioChannels: '1',
+    DeviceId: server.deviceId,
+    PlaySessionId: o.playSessionId,
+  };
+  if (o.startSeconds > 0) params.StartTimeTicks = String(Math.round(o.startSeconds * 10_000_000));
+  const q = Object.entries(params)
+    .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+    .join('&');
+  return withStreamAuth(absolute(server.baseUrl, `/Audio/${encodeURIComponent(itemId)}/stream.wav?${q}`), server.token);
+}
+
 interface AudioItemLike {
   Container?: string | null;
   MediaSources?: readonly {

@@ -1257,3 +1257,16 @@ export async function ping(baseUrl: string, timeoutMs = 4000): Promise<boolean> 
     return !!(e as { response?: unknown }).response;
   }
 }
+
+/**
+ * Asks the server to end a transcode of this device and play session: the
+ * Auto mix beat analysis reads only part of a stream and then lets it go.
+ * Best effort: never throws.
+ */
+export async function stopEncoding(api: Api, deviceId: string, playSessionId: string): Promise<void> {
+  try {
+    await api.axiosInstance.delete(`${api.basePath}/Videos/ActiveEncodings`, { params: { deviceId, playSessionId } });
+  } catch {
+    // The server ends the job by itself when the request has gone.
+  }
+}
