@@ -56,7 +56,8 @@ export function pieceOf(g: BeatGrid, from: number): PieceBeats {
   };
 }
 
-export const MIN_CONFIDENCE = 0.5;
+/** 0.5 let a 3:2 tempo error on swing music and a half-beat grid error through; 0.7 stops both. */
+export const MIN_CONFIDENCE = 0.7;
 export const MAX_TEMPO_DIFF = 0.08;
 const BEAT_CHOICES = [32, 16, 8, 4] as const;
 /** The current song's grid must hold this long before the overlap starts. */
