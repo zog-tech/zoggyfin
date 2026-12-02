@@ -223,10 +223,10 @@ class AudioSession {
 
   constructor() {
     this.engine.subscribe(this.onEngine);
-    // Auto mix: plan when an analysis arrives or the setting changes; drop the analyses of another account.
+    // Auto mix: plan when an analysis arrives or the crossfade length changes; drop the analyses of another account.
     automix().onChange(() => this.planNextMix());
     usePlaybackSettings.subscribe((s, prev) => {
-      if (s.automix !== prev.automix || s.fadeSeconds !== prev.fadeSeconds) this.planNextMix();
+      if (s.fadeSeconds !== prev.fadeSeconds) this.planNextMix();
     });
     useSessionStore.subscribe((s, prev) => {
       if (s.session?.serverId !== prev.session?.serverId || s.session?.userId !== prev.session?.userId) automix().reset();
@@ -828,10 +828,10 @@ class AudioSession {
 
   // ---- Auto mix -------------------------------------------------------------------
 
-  /** Auto mix applies: the switch, a crossfade length, not Lite mode. */
+  /** Auto mix is part of the crossfade: it applies with a crossfade length, not in Lite mode. */
   private automixOn(): boolean {
     const s = usePlaybackSettings.getState();
-    return s.automix && s.fadeSeconds > 0 && !liteNow();
+    return s.fadeSeconds > 0 && !liteNow();
   }
 
   /** A song Auto mix can analyse: a library song of the active server, not long-form, with a length, while online. */

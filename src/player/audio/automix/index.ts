@@ -12,9 +12,6 @@
  *   it stops at its next slice and saves nothing.
  * - A piece that cannot be fetched is not asked again in this app session.
  * - The analysis yields to the event loop every few milliseconds.
- * - On a phone it fetches only on Wi-Fi or Ethernet (about 2 MB per song
- *   change). On mobile data the song gets the plain crossfade, and the
- *   piece is asked again at the next change.
  *
  * It writes the player log (area `mix`): what was analysed, the tempo, the
  * confidence, the time and the size. Ids only.
@@ -23,10 +20,7 @@ import { createGate, createSerialRunner } from '@/lib/async-gate';
 import { shortId } from '@/lib/diag-log';
 import { diag } from '@/lib/diag-store';
 import { randomId } from '@/lib/id';
-import { networkSource } from '@/servers/network-source';
 import { readJson, writeJson } from '@/storage/json';
-import { isNativeTV } from '@/platform/tv';
-import { Platform } from 'react-native';
 
 import { PCM_BYTES_PER_SECOND } from '../stream-url';
 import { analyseBeats } from './beats';
@@ -62,19 +56,6 @@ interface Job {
   source: MixSource;
   song: MixSong;
   part: Part;
-}
-
-const isPhone = (Platform.OS === 'ios' || Platform.OS === 'android') && !isNativeTV;
-
-/** True when a piece may be fetched now: always off phones, else only on Wi-Fi or Ethernet. */
-async function networkAllows(): Promise<boolean> {
-  if (!isPhone) return true;
-  try {
-    const net = await networkSource.snapshot();
-    return net?.type === 'wifi' || net?.type === 'ethernet';
-  } catch {
-    return false;
-  }
 }
 
 function yieldNow(): Promise<void> {
@@ -138,11 +119,6 @@ class AutomixAnalyses {
   private async analyse(job: Job, token: number): Promise<void> {
     const { source, song, part } = job;
     if (this.beats(source.account, song.itemId)?.[part] !== undefined) return;
-    if (!(await networkAllows())) {
-      diag('mix', 'skip-network', { part, item: shortId(song.itemId) });
-      return;
-    }
-    if (!this.gate.current(token)) return;
     const start = part === 'outro' ? Math.max(0, song.duration - PIECE_S) : 0;
     const playSessionId = randomId().replace(/-/g, '');
     const began = Date.now();
