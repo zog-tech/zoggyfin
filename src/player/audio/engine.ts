@@ -451,6 +451,24 @@ export class AudioEngine {
     return this.lastPosition + Math.min(Math.max(0, moved), 1);
   }
 
+  /**
+   * The position read from the native player now (iOS and Android read it
+   * at once; the web reads the audio element). The beat lock of Auto mix
+   * compares two decks to a few milliseconds, which the 500 ms status cannot
+   * give. The live position while a track loads or when the read fails.
+   */
+  precisePosition(): number {
+    const p = this.playlist;
+    if (!p || this.loading || this.pendingStart !== null || !this.keys.length) return this.livePosition();
+    try {
+      const t = p.currentTime;
+      if (typeof t === 'number' && Number.isFinite(t) && t >= 0) return t + (this.offsets[this.lastIndex] ?? 0);
+    } catch {
+      // An older binary or a released player: the live position below.
+    }
+    return this.livePosition();
+  }
+
   get currentKey(): string | null {
     return this.keys[this.lastIndex] ?? null;
   }
@@ -755,8 +773,12 @@ function nowMs(): number {
 
 let engine: AudioMixer | null = null;
 
-/** The app's one audio engine: two decks behind a mixer. */
+/** The app's one audio engine: two decks behind a mixer. Auto mix writes its readings to the player log (area `mix`). */
 export function audioEngine(): AudioMixer {
-  engine ??= new AudioMixer(() => new AudioEngine());
+  engine ??= new AudioMixer(
+    () => new AudioEngine(),
+    undefined,
+    (event, data) => diag('mix', event, data),
+  );
   return engine;
 }

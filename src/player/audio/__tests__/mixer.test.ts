@@ -1,6 +1,7 @@
 /** The two-deck mixer with fake decks and a clock the test moves. */
+import { phaseError, type LockGrid } from '../automix/beat-lock';
 import type { AudioEngineEvent, AudioEngineListener, EngineTrack } from '../engine';
-import { AudioMixer, type Deck, type MixerClock } from '../mixer';
+import { AudioMixer, type Deck, type MixerClock, type MixerLog } from '../mixer';
 
 class FakeDeck implements Deck {
   listeners = new Set<AudioEngineListener>();
@@ -11,6 +12,19 @@ class FakeDeck implements Deck {
   duration = 0;
   lockScreen = false;
   calls: string[] = [];
+  rate = 1;
+  rates: number[] = [];
+  /** How late (ms) the sound starts after a play. */
+  startDelayMs = 0;
+  /** While it plays: the position `from` at time `at` (ms), moving at `rate`. */
+  run: { at: number; from: number } | null = null;
+
+  constructor(private now: () => number = () => 0) {}
+
+  precisePosition() {
+    if (!this.run) return this.position;
+    return this.run.from + (Math.max(0, this.now() - this.run.at) / 1000) * this.rate;
+  }
 
   subscribe(l: AudioEngineListener) {
     this.listeners.add(l);
@@ -31,9 +45,11 @@ class FakeDeck implements Deck {
   get nextKey() {
     return this.keys[1] ?? null;
   }
-  async load(current: EngineTrack, next: EngineTrack | null, _start: number, autoplay: boolean) {
+  async load(current: EngineTrack, next: EngineTrack | null, start: number, autoplay: boolean) {
     this.keys = next ? [current.key, next.key] : [current.key];
     this.playing = autoplay;
+    this.position = start;
+    this.run = null;
   }
   setNext(next: EngineTrack | null) {
     this.keys = this.keys.slice(0, 1);
@@ -44,14 +60,22 @@ class FakeDeck implements Deck {
   }
   play() {
     this.playing = true;
+    this.run ??= { at: this.now() + this.startDelayMs, from: this.position };
   }
   pause() {
     this.playing = false;
+    this.position = this.precisePosition();
+    this.run = null;
   }
   seekTo(s: number) {
     this.position = s;
+    if (this.run) this.run = { at: this.now(), from: s };
   }
-  setRate() {}
+  setRate(r: number) {
+    if (this.run && this.now() >= this.run.at) this.run = { at: this.now(), from: this.precisePosition() };
+    this.rate = r;
+    this.rates.push(r);
+  }
   setVolume(v: number) {
     this.volume = v;
   }
@@ -65,11 +89,13 @@ class FakeDeck implements Deck {
     this.calls.push('release');
     this.keys = [];
     this.playing = false;
+    this.run = null;
   }
   unload() {
     this.calls.push('unload');
     this.keys = [];
     this.playing = false;
+    this.run = null;
   }
   resetAudioMode() {}
 }
@@ -78,31 +104,55 @@ function setup() {
   const decks: FakeDeck[] = [];
   let now = 0;
   let tick: (() => void) | null = null;
+  let timers: { at: number; fn: () => void }[] = [];
   const clock: MixerClock = {
     now: () => now,
     every: (_ms, fn) => {
       tick = fn;
       return () => {
-        tick = null;
+        if (tick === fn) tick = null;
+      };
+    },
+    after: (ms, fn) => {
+      const timer = { at: now + ms, fn };
+      timers.push(timer);
+      return () => {
+        timers = timers.filter((x) => x !== timer);
       };
     },
   };
-  const mixer = new AudioMixer(() => {
-    const d = new FakeDeck();
-    decks.push(d);
-    return d;
-  }, clock);
+  const logs: { event: string; data: Record<string, unknown> }[] = [];
+  const log: MixerLog = (event, data) => logs.push({ event, data });
+  const mixer = new AudioMixer(
+    () => {
+      const d = new FakeDeck(() => now);
+      decks.push(d);
+      return d;
+    },
+    clock,
+    log,
+  );
   const events: AudioEngineEvent[] = [];
   mixer.subscribe((e) => events.push(e));
   return {
     mixer,
     decks,
     events,
+    logs,
+    /** Moves the clock in steps of 50 ms (the overlap's step), firing due timers. */
     advance(ms: number) {
-      now += ms;
-      tick?.();
+      const end = now + ms;
+      while (now < end) {
+        now = Math.min(end, now + 50);
+        for (const t of timers.filter((x) => x.at <= now)) {
+          timers = timers.filter((x) => x !== t);
+          t.fn();
+        }
+        tick?.();
+      }
     },
     ticking: () => tick !== null,
+    now: () => now,
   };
 }
 
@@ -315,5 +365,142 @@ describe('AudioMixer', () => {
     expect(t.mixer.cuedKey).toBeNull();
     expect(t.mixer.currentKey).toBe('c');
     expect(t.decks[1]?.keys).toEqual([]);
+  });
+});
+
+describe('AudioMixer: Auto mix', () => {
+  /** A at 120 BPM (beats on whole half-seconds), B at 117.6 BPM from 1.02 s: B plays 2 % fast to match. */
+  const grid: LockGrid = { beatA: 0, periodA: 0.5, beatB: 1.02, periodB: 0.51, rate: 1.02 };
+  const plan = { startA: 184, seconds: 8, grid };
+
+  async function playing(delayMs = 0) {
+    const t = setup();
+    await t.mixer.load(a, null, 0, true);
+    t.mixer.setNext(b, true, 1.02);
+    const [first, second] = t.decks;
+    if (!first || !second) throw new Error('two decks');
+    first.duration = 200;
+    first.position = 182.5;
+    first.play();
+    second.startDelayMs = delayMs;
+    return { t, first, second };
+  }
+
+  /** The phase error now (ms), from the decks as the test sees them. */
+  function errorMs(first: FakeDeck, second: FakeDeck) {
+    return phaseError(grid, first.precisePosition(), second.precisePosition()) * 1000;
+  }
+
+  it('cues the next song at its planned start, and again when the start moves', async () => {
+    const t = setup();
+    await t.mixer.load(a, null, 0, true);
+    t.mixer.setNext(b, true);
+    expect(t.decks[1]?.position).toBe(0);
+    t.mixer.setNext(b, true, 1.02);
+    expect(t.decks[1]?.position).toBe(1.02);
+    expect(t.mixer.cuedKey).toBe('b');
+    // The same start does not load it again.
+    const loads = t.decks[1]?.calls.length;
+    t.mixer.setNext(b, true, 1.02);
+    expect(t.decks[1]?.calls.length).toBe(loads);
+  });
+
+  it('starts the overlap on the planned beat, at the mix rate, and ends at rate 1', async () => {
+    const { t, first, second } = await playing();
+    expect(t.mixer.armBeat(plan)).toBe(true);
+    expect(t.mixer.beatArmed).toBe(true);
+    t.advance(1450);
+    expect(second.playing).toBe(false);
+    t.advance(100);
+    expect(second.playing).toBe(true);
+    expect(t.mixer.currentKey).toBe('b');
+    expect(second.rates[0]).toBeCloseTo(1.02);
+    expect(Math.abs(errorMs(first, second))).toBeLessThan(15);
+    t.advance(8000);
+    // The overlap is over; the rate eases back to 1 in small steps, then stays there.
+    expect(first.calls).toContain('release');
+    expect(second.volume).toBe(1);
+    t.advance(4500);
+    expect(second.rate).toBe(1);
+    const ramp = second.rates.filter((r) => r > 1 && r < 1.019);
+    expect(ramp.length).toBeGreaterThan(5);
+    expect(t.ticking()).toBe(false);
+  });
+
+  it('locks the beat when the new deck starts 80 ms late, with nudges of 3 % or less', async () => {
+    const { t, first, second } = await playing(80);
+    t.mixer.armBeat(plan);
+    t.advance(1600);
+    expect(errorMs(first, second)).toBeLessThan(-60);
+    t.advance(4000);
+    expect(Math.abs(errorMs(first, second))).toBeLessThan(12);
+    for (const r of second.rates) expect(Math.abs(r / 1.02 - 1)).toBeLessThanOrEqual(0.0301);
+    expect(t.logs.map((l) => l.event)).toEqual(expect.arrayContaining(['mix-start', 'mix-first', 'mix-lock']));
+    expect(t.logs.find((l) => l.event === 'mix-lock' && l.data.state === 'locked')).toBeTruthy();
+  });
+
+  it('starts the next mix earlier by the delay it measured', async () => {
+    const one = await playing(80);
+    one.t.mixer.armBeat(plan);
+    one.t.advance(2000);
+    const lag = one.t.logs.find((l) => l.event === 'mix-first')?.data.lagMs;
+    expect(lag).toBeGreaterThan(30);
+    expect(lag).toBeLessThanOrEqual(80);
+  });
+
+  it('keeps crossing the volumes when the beat cannot settle', async () => {
+    const { t, first, second } = await playing();
+    // A drifting grid: the next song is not really at that tempo.
+    t.mixer.armBeat({ ...plan, seconds: 12, grid: { ...grid, rate: 1.02, periodB: 0.6 } });
+    t.advance(1500 + 12_500);
+    expect(t.logs.find((l) => l.event === 'mix-lock' && l.data.state === 'free')).toBeTruthy();
+    expect(first.calls).toContain('release');
+    expect(second.volume).toBe(1);
+    t.advance(4500);
+    expect(second.rate).toBe(1);
+  });
+
+  it('ends a beat mix at once on pause, seek and Next, with rate 1 and the full volume', async () => {
+    for (const action of ['pause', 'seek', 'next'] as const) {
+      const { t, first, second } = await playing(40);
+      t.mixer.armBeat(plan);
+      t.advance(3000);
+      expect(second.rate).not.toBe(1);
+      if (action === 'pause') t.mixer.pause();
+      if (action === 'seek') t.mixer.seekTo(30);
+      if (action === 'next') t.mixer.next();
+      expect(second.rate).toBe(1);
+      expect(first.calls).toContain('release');
+      if (action !== 'next') expect(second.volume).toBe(1);
+      expect(t.ticking()).toBe(false);
+      expect(t.logs.some((l) => l.event === 'mix-cancel')).toBe(true);
+    }
+  });
+
+  it('ends the ramp at once on pause', async () => {
+    const { t, second } = await playing();
+    t.mixer.armBeat(plan);
+    t.advance(1500 + 8000 + 1000);
+    expect(second.rate).toBeGreaterThan(1);
+    t.mixer.pause();
+    expect(second.rate).toBe(1);
+    expect(t.ticking()).toBe(false);
+  });
+
+  it('does not arm a start that has passed, and a disarmed start never fires', async () => {
+    const { t, second } = await playing();
+    expect(t.mixer.armBeat({ ...plan, startA: 182 })).toBe(false);
+    expect(t.logs.some((l) => l.event === 'mix-late')).toBe(true);
+    expect(t.mixer.armBeat(plan)).toBe(true);
+    t.mixer.seekTo(10);
+    expect(t.mixer.beatArmed).toBe(false);
+    t.advance(3000);
+    expect(second.playing).toBe(false);
+  });
+
+  it('falls back to the plain crossfade when no song is cued', async () => {
+    const t = setup();
+    await t.mixer.load(a, b, 0, true);
+    expect(t.mixer.armBeat(plan)).toBe(false);
   });
 });
