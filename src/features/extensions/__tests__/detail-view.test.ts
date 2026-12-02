@@ -282,3 +282,30 @@ describe('withActionState', () => {
     expect(withActionState(d, 'missing', true)).toBe(d);
   });
 });
+
+describe('share link', () => {
+  const entry = (over: Record<string, unknown>) => readEntry({ id: 'e1', title: 'An entry', ...over }, 0, base) as FeedEntry;
+  const media = { id: 'e1', playback: '/api/e1/play', download: '/api/e1/download' };
+  const shareUrl = 'https://example.org/watch?v=abc';
+
+  it('puts Share link last, only with shareUrl and canShare', () => {
+    const e = entry({ media, detail: '/api/e1', shareUrl });
+    expect(entryMenu(e, { canDownload: true, canShare: true }).map((r) => r.id)).toEqual(['play', 'open', 'download', 'share']);
+    expect(entryMenu(e, { canDownload: true, canShare: true }).at(-1)).toEqual({ id: 'share', label: 'Share link', icon: 'square.and.arrow.up' });
+    expect(entryMenu(e, { canDownload: true, canShare: false }).map((r) => r.id)).not.toContain('share');
+    expect(entryMenu(e, { canDownload: true }).map((r) => r.id)).not.toContain('share');
+    expect(entryMenu(entry({ media }), { canDownload: true, canShare: true }).map((r) => r.id)).not.toContain('share');
+  });
+
+  it('keeps no menu for an entry with no media', () => {
+    expect(entryMenu(entry({ shareUrl }), { canDownload: true, canShare: true })).toEqual([]);
+  });
+
+  it('shows a Share button after Download and before the extension buttons', () => {
+    const d = parseDetail({ ...raw, shareUrl }, base);
+    const keys = detailView(d, {}, { canDownload: true, canShare: true }).buttons.map((b) => b.key);
+    expect(keys).toEqual(['start-over', 'download', 'share', 'save', 'report']);
+    expect(detailView(d, {}, { canDownload: true, canShare: false }).buttons.map((b) => b.key)).not.toContain('share');
+    expect(detailView(detail(), {}, { canDownload: true, canShare: true }).buttons.map((b) => b.key)).not.toContain('share');
+  });
+});

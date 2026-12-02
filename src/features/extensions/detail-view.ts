@@ -102,7 +102,7 @@ export function hasProgress(progress: number | undefined): progress is number {
 // Long press menu
 // ---------------------------------------------------------------------------
 
-export type EntryMenuId = 'play' | 'play-start' | 'open' | 'download';
+export type EntryMenuId = 'play' | 'play-start' | 'open' | 'download' | 'share';
 
 export interface EntryMenuItem {
   id: EntryMenuId;
@@ -113,9 +113,10 @@ export interface EntryMenuItem {
 /**
  * The long press menu of an entry with media: Play, "Play from the
  * beginning" (with progress), Open (with a detail page) and Download (with
- * a download URL and `canDownload`). An entry with no media has no menu.
+ * a download URL and `canDownload`) and "Share link" (last; with `shareUrl`
+ * and `canShare`). An entry with no media has no menu.
  */
-export function entryMenu(entry: Pick<FeedEntry, 'media' | 'detail' | 'progress'>, opts: { canDownload: boolean }): EntryMenuItem[] {
+export function entryMenu(entry: Pick<FeedEntry, 'media' | 'detail' | 'progress' | 'shareUrl'>, opts: { canDownload: boolean; canShare?: boolean }): EntryMenuItem[] {
   const media = entry.media;
   if (!media) return [];
   const out: EntryMenuItem[] = [];
@@ -125,6 +126,7 @@ export function entryMenu(entry: Pick<FeedEntry, 'media' | 'detail' | 'progress'
   }
   if (entry.detail) out.push({ id: 'open', label: 'Open', icon: 'info.circle' });
   if (media.download && opts.canDownload) out.push({ id: 'download', label: 'Download', icon: 'arrow.down.circle' });
+  if (entry.shareUrl && opts.canShare) out.push({ id: 'share', label: 'Share link', icon: 'square.and.arrow.up' });
   return out;
 }
 
@@ -213,7 +215,7 @@ export function dropSettled(map: ToggleMap): ToggleMap {
 // ---------------------------------------------------------------------------
 
 export interface DetailButton {
-  /** The action id, or `start-over` / `download` for the app's own buttons. */
+  /** The action id, or `start-over` / `download` / `share` for the app's own buttons. */
   key: string;
   label: string;
   icon: IconName;
@@ -237,18 +239,19 @@ export interface DetailView {
   kind: MediaKind;
   /** Play, or Resume with progress; null when there is nothing to play. */
   primary: { label: 'Play' | 'Resume'; progress: number | null } | null;
-  /** In the order the page shows them: Start over, Download, then the extension's buttons. */
+  /** In the order the page shows them: Start over, Download, Share, then the extension's buttons. */
   buttons: DetailButton[];
   sections: SectionSpec[];
 }
 
 /** The view of a detail description. `canDownload`: see `canDownload`. */
-export function detailView(d: DetailDescription, toggles: ToggleMap, opts: { canDownload: boolean }): DetailView {
+export function detailView(d: DetailDescription, toggles: ToggleMap, opts: { canDownload: boolean; canShare?: boolean }): DetailView {
   const playable = !!d.media?.playback;
   const started = hasProgress(d.progress);
   const buttons: DetailButton[] = [];
   if (playable && started) buttons.push({ key: 'start-over', label: 'Start over', icon: 'arrow.counterclockwise' });
   if (d.media?.download && opts.canDownload) buttons.push({ key: 'download', label: 'Download', icon: 'arrow.down.circle' });
+  if (d.shareUrl && opts.canShare) buttons.push({ key: 'share', label: 'Share', icon: 'square.and.arrow.up' });
   for (const a of d.actions) {
     if (!a.state) {
       buttons.push({ key: a.id, label: a.title, icon: iconOrDefault(a.icon), action: a });

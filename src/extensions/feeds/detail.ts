@@ -12,6 +12,8 @@
  * - Every URL must be on the extension's origin. A picture on another origin
  *   is left out. An action whose request path, or a section whose feed, is on
  *   another origin is left out.
+ * - `shareUrl` is a public http(s) page to share (see `readShareUrl`); it need
+ *   not be on the origin. A bad value is left out.
  * - An action with `state` is an on/off button. Its request can use
  *   `{{action.next}}`, the value the button asks for.
  *
@@ -23,7 +25,7 @@ import { ExtensionError } from '../http';
 import { urlOnOrigin } from '../match';
 import { confirmSchema, id, inputSchema, label, requestSchema, SHAPES, type Shape } from '../schema/common';
 import { MAX_SECTIONS_PER_PAGE, sectionSchema, type SectionSpec } from '../schema/v2';
-import { type MediaRef, readMediaRef } from './entry';
+import { type MediaRef, readMediaRef, readShareUrl } from './entry';
 
 export const MAX_DETAIL_ACTIONS = 6;
 export const MAX_DETAIL_LINES = 6;
@@ -73,6 +75,8 @@ export interface DetailDescription {
   lines: string[];
   description?: string;
   media?: MediaRef;
+  /** A public web link to share; not on the origin. */
+  shareUrl?: string;
   progress?: number;
   actions: DetailAction[];
   sections: SectionSpec[];
@@ -100,6 +104,8 @@ export function parseDetail(data: unknown, baseUrl: string): DetailDescription {
   if (shape) out.shape = shape;
   const description = pick(descriptionSchema, d.description);
   if (description) out.description = description;
+  const shareUrl = readShareUrl(d.shareUrl);
+  if (shareUrl) out.shareUrl = shareUrl;
   const progress = pick(progressSchema, d.progress);
   if (progress !== undefined) out.progress = progress;
 

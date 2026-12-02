@@ -35,9 +35,10 @@ import { safeText } from '@/extensions/media/source';
 import { currentAccount, runDetailAction, templateContext } from '@/extensions/runtime';
 import { getExtension, type InstalledExtension, useExtensions } from '@/extensions/store';
 import { useFeedSection } from '@/extensions/ui/use-feed';
+import { shareLink } from '@/features/actions/share-link';
 import { PlainDetail, PlainDetailHeader, type PlainAction } from '@/features/detail/plain-detail';
 import { createKeyedGate } from '@/lib/async-gate';
-import { features } from '@/platform/tv';
+import { features, isTV } from '@/platform/tv';
 import { createStyles, type AppTheme, radius, scaled, spacing, useLayout, useStyles } from '@/theme';
 
 import { canDownload, type DetailButton, detailPlayable, detailView, dropSettled, pressToggle, settleToggle, type ToggleMap, withActionState } from './detail-view';
@@ -115,6 +116,7 @@ function EntryDetail({ ext, route }: { ext: InstalledExtension; route: EntryRout
       const cur = getExtension(extId) ?? ext;
       if (b.key === 'start-over' && !b.action) return openMedia(cur, detailPlayable(d), { startSeconds: 0 });
       if (b.key === 'download' && !b.action) return downloadMedia(cur, d);
+      if (b.key === 'share' && !b.action) return d.shareUrl ? shareLink(d.shareUrl, d.title) : undefined;
       const action = b.action;
       if (!action) return;
       if (!action.state || b.next === undefined) {
@@ -181,7 +183,7 @@ function DetailBody({
   onPress: (d: DetailDescription, b: DetailButton) => void;
 }) {
   const extId = ext.manifest.id;
-  const view = detailView(detail, toggles, { canDownload: canDownload(ext, features.downloads) });
+  const view = detailView(detail, toggles, { canDownload: canDownload(ext, features.downloads), canShare: !isTV });
   const sections = view.sections;
   const last = sections.length - 1;
   const lastInfinite = last >= 0 && sectionMode(sections, last) === 'infinite';
