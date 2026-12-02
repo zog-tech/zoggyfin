@@ -343,7 +343,7 @@ function PlaybackSection() {
   return (
     <Group
       title="Playback"
-      footer={`Autoplay similar music adds songs like the last ones when the queue ends. Load the whole video ahead uses more data and memory. It helps on a slow or unstable connection. Nothing is kept after the player closes.${isTV ? ' Hold Left or Right on the remote to rewind or fast forward. The longer you hold, the faster it goes, up to the speed you choose.' : ''}${liteRow ? ' Lite mode uses less memory: no previews on Home, and a page you leave is closed.' : ''}`}>
+      footer={`Autoplay similar music adds songs like the last ones when the queue ends. Load the whole video ahead uses more data and memory. It helps on a slow or unstable connection. Nothing is kept after the player closes.${isTV ? ' Hold Left or Right on the remote to rewind or fast forward. The longer you hold, the faster it goes, up to the speed you choose.' : ''}${st.fadeSeconds > 0 ? ' Auto mix matches the beat of the next song where it can. It uses the crossfade length, and it is off in Lite mode.' : ''}${liteRow ? ' Lite mode uses less memory: no previews on Home, and a page you leave is closed.' : ''}`}>
       <SettingsRow icon="gauge" label="Quality on Wi-Fi" value={qualityLabel(st.wifiBitrate)} onPress={() => setPicker('wifi')} />
       {cellular ? (
         <SettingsRow icon="antenna.radiowaves.left.and.right" label="Quality on cellular" value={qualityLabel(st.cellularBitrate)} onPress={() => setPicker('cellular')} />
@@ -387,6 +387,26 @@ function PlaybackSection() {
         }
       />
       <SettingsRow icon="speaker.wave.2.fill" label="Crossfade songs" value={fadeLabel(st.fadeSeconds)} onPress={() => setPicker('fade')} />
+      {/* Auto mix needs the crossfade: it uses its length (player/audio/automix/). */}
+      {st.fadeSeconds > 0 ? (
+        <SettingsRow
+          icon="waveform"
+          label="Auto mix"
+          onPress={() => st.update({ automix: !st.automix })}
+          role="switch"
+          checked={st.automix}
+          trailing={
+            <Switch
+              value={st.automix}
+              onValueChange={(v) => st.update({ automix: v })}
+              trackColor={{ true: c.accent, false: c.surface3 }}
+              thumbColor={mediaColors.white}
+              {...webSwitchColors}
+              accessibilityLabel="Auto mix"
+            />
+          }
+        />
+      ) : null}
       {liteRow ? <SettingsRow icon="gauge" label="Lite mode" value={liteLabel(st.liteMode, lite)} onPress={() => setLiteOpen(true)} /> : null}
       {isTV ? (
         <SettingsRow

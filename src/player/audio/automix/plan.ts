@@ -64,7 +64,7 @@ const GRID_MARGIN_S = 1;
 /** The overlap ends this long before the current song's file ends, at least. */
 const END_MARGIN_S = 0.25;
 
-export type PlainReason = 'no-beats' | 'confidence' | 'tempo' | 'speed' | 'too-short' | 'no-room';
+export type PlainReason = 'no-beats' | 'confidence' | 'tempo' | 'speed' | 'too-short' | 'no-room' | 'late';
 
 export interface BeatPlan {
   kind: 'beat';

@@ -341,6 +341,11 @@ export class AudioMixer {
     this.armed = null;
   }
 
+  /** The session dropped its plan (the setting, the queue): a beat mix that waits does not start. */
+  disarmBeat(): void {
+    this.disarm();
+  }
+
   private startBeat(b: BeatStart) {
     if (this.other.kind !== 'cued' || !this.spare) return;
     const startB = this.other.start;

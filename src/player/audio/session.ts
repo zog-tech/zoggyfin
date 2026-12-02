@@ -8,6 +8,13 @@
  * requests, track starts and their source, play and pause and the branch
  * taken, controls that a together session took, the queue end, Autoplay
  * requests and the sleep timer. Only ids, kinds and counts: no names.
+ *
+ * "Auto mix" (`automix/`): when the next song is cued for a crossfade, the
+ * session asks for the beat analyses of the end of this song and the start
+ * of the next one, plans the change (`automix/plan.ts`, area `mix` in the
+ * log), cues the next song at its first beat and arms the mixer about 2 s
+ * before the planned beat. A plan that cannot run (late, no beats, another
+ * speed) leaves the plain crossfade.
  */
 import type { Api } from '@jellyfin/sdk';
 import * as Network from 'expo-network';
@@ -77,12 +84,14 @@ import {
 import { isCatalogSong } from './catalog';
 import { linkCatalogSong } from './catalog-links';
 import { liteNow } from '@/platform/lite-now';
+import { automix, type MixSong, type MixSource } from './automix';
+import { type MixPlan, planMix } from './automix/plan';
 import { fadeBetween, fadeGain, fadeLength, type FadePoint, inFadeWindow, overlapDue } from './crossfade';
 import { pickRadio, RADIO_BATCH, type RadioConditions, radioPluginSeeds, radioSeeds, radioWanted, rememberPlayed } from './radio';
 import { sleepDue, sleepFadeVolume, sleepOff, type SleepTimer } from './sleep-timer';
 import { elementGain, volumeProduct } from '../volume';
 import { audioState, initialAudioState, setAudioState } from './store';
-import { formatLine, hasCodecInfo, predictPlayMethod, universalAudioUrl } from './stream-url';
+import { formatLine, hasCodecInfo, pcmPieceUrl, predictPlayMethod, universalAudioUrl } from './stream-url';
 
 /**
  * A listen-together guest: where each track comes from (its own download, or
@@ -98,6 +107,10 @@ const RATE_KEY = 'audio.longFormRate';
 const RESTART_SECONDS = 3;
 /** A catalog song: the server fetches the file before PlaybackInfo answers, which can take a while. */
 const CATALOG_FETCH_TIMEOUT_MS = 3 * 60_000;
+/** Auto mix: the mixer is armed this long before the planned beat (statuses come every 500 ms). */
+const MIX_ARM_LEAD_S = 2;
+/** Auto mix analyses only songs at least this long. */
+const MIX_MIN_SONG_S = 30;
 
 interface Ctx {
   api: Api;
@@ -205,9 +218,19 @@ class AudioSession {
   private sentOverlap = false;
   /** When the current track began by itself (ms), for the fade-in before its first status. */
   private trackStartedAt = 0;
+  /** Auto mix: the plan for the change from the queue entry `from` to `to`. */
+  private mix: { from: string; to: string; plan: MixPlan } | null = null;
 
   constructor() {
     this.engine.subscribe(this.onEngine);
+    // Auto mix: plan when an analysis arrives or the setting changes; drop the analyses of another account.
+    automix().onChange(() => this.planNextMix());
+    usePlaybackSettings.subscribe((s, prev) => {
+      if (s.automix !== prev.automix || s.fadeSeconds !== prev.fadeSeconds) this.planNextMix();
+    });
+    useSessionStore.subscribe((s, prev) => {
+      if (s.session?.serverId !== prev.session?.serverId || s.session?.userId !== prev.session?.userId) automix().reset();
+    });
     // The web and the Mac app: the app's own volume slider (a no-op elsewhere).
     followAppVolume((level) => {
       this.userVolume = elementGain(level);
@@ -754,7 +777,9 @@ class AudioSession {
     // volume on its side of the mix, so this player's own volume does not fade.
     if (plan.fadeOut && plan.nextKey && this.engine.cuedKey === plan.nextKey) {
       this.fadeOutKey = null;
-      if (playerState().playing && overlapDue(position, duration, seconds)) this.engine.startOverlap(fadeLength(seconds, duration));
+      // An Auto mix that waits for its beat goes first; the plain overlap is the fallback.
+      const beat = playerState().playing && this.armMix(entry.key, plan.nextKey, position);
+      if (!beat && playerState().playing && overlapDue(position, duration, seconds)) this.engine.startOverlap(fadeLength(seconds, duration));
       return { position, duration, seconds, fadeIn: this.fadeIn && plan.plain, fadeOut: false };
     }
     const fadeOut = plan.fadeOut;
@@ -799,6 +824,99 @@ class AudioSession {
       clearInterval(this.fadeTimer);
       this.fadeTimer = null;
     }
+  }
+
+  // ---- Auto mix -------------------------------------------------------------------
+
+  /** Auto mix applies: the switch, a crossfade length, not Lite mode. */
+  private automixOn(): boolean {
+    const s = usePlaybackSettings.getState();
+    return s.automix && s.fadeSeconds > 0 && !liteNow();
+  }
+
+  /** A song Auto mix can analyse: a library song of the active server, not long-form, with a length, while online. */
+  private mixSong(item: AudioItem): MixSong | null {
+    const duration = ticksToSecondsExact(item.RunTimeTicks);
+    if (!item.Id || duration < MIX_MIN_SONG_S || isCatalogSong(item) || isLongFormItem(item) || this.shared || isOffline()) return null;
+    const active = useSessionStore.getState().session?.serverId;
+    if (!active || (item.ServerId && item.ServerId !== active) || foreignRecord(item.Id)) return null;
+    return { itemId: item.Id, duration };
+  }
+
+  private mixSource(): MixSource | null {
+    try {
+      const { api, server, serverId, userId } = context();
+      return {
+        account: `${serverId}:${userId}`,
+        url: (itemId, startSeconds, playSessionId) => pcmPieceUrl(server, itemId, { startSeconds, playSessionId }),
+        stop: (playSessionId) => void jf.stopEncoding(api, server.deviceId, playSessionId),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private dropMix(): void {
+    if (!this.mix) return;
+    this.mix = null;
+    this.engine.disarmBeat();
+  }
+
+  /**
+   * Auto mix: for the change from this song to the cued next one, asks for
+   * the analyses, and plans the change once both are known. A beat plan
+   * cues the next song again at its first beat.
+   */
+  private planNextMix(): void {
+    const q = audioState().queue;
+    const entry = currentEntry(q);
+    const next = upcomingEntry(q);
+    if (!this.automixOn() || !entry || !next || next.key === entry.key || this.engine.cuedKey !== next.key) {
+      this.dropMix();
+      return;
+    }
+    if (this.mix?.from === entry.key && this.mix.to === next.key) return;
+    this.dropMix();
+    const source = this.mixSource();
+    const a = this.mixSong(entry.item);
+    const b = this.mixSong(next.item);
+    if (!source || !a || !b) return;
+    automix().want(source, a, b);
+    const outro = automix().beats(source.account, a.itemId)?.outro;
+    const intro = automix().beats(source.account, b.itemId)?.intro;
+    // The analyses are on their way: `onChange` plans again.
+    if (outro === undefined || intro === undefined) return;
+    let plan = planMix(outro, intro, { seconds: usePlaybackSettings.getState().fadeSeconds, durationA: a.duration, speed: playerState().rate || 1 });
+    if (plan.kind === 'beat' && this.engine.livePosition() > plan.startA - MIX_ARM_LEAD_S) plan = { kind: 'plain', reason: 'late' };
+    this.mix = { from: entry.key, to: next.key, plan };
+    diag(
+      'mix',
+      'plan',
+      plan.kind === 'beat'
+        ? { kind: 'beat', bpmA: round2(plan.bpmA), bpmB: round2(plan.bpmB), rate: Math.round(plan.rate * 10_000) / 10_000, beats: plan.beats, startA: round2(plan.startA), startB: round2(plan.startB) }
+        : { kind: 'plain', reason: plan.reason, bpmA: outro ? round2(outro.bpm) : null, bpmB: intro ? round2(intro.bpm) : null },
+    );
+    if (plan.kind !== 'beat') return;
+    const track = this.trackFor(next, plan.startB);
+    if (track) this.engine.setNext(track, true, plan.startB);
+  }
+
+  /**
+   * Auto mix: true while a beat plan for this change waits for its beat
+   * (the plain overlap must not start). Arms the mixer about 2 s before the
+   * beat. A plan that missed its beat turns plain.
+   */
+  private armMix(from: string, to: string, position: number): boolean {
+    const m = this.mix;
+    if (!m || m.plan.kind !== 'beat' || m.from !== from || m.to !== to) return false;
+    const p = m.plan;
+    if (this.engine.beatArmed) return true;
+    if (position < p.startA - MIX_ARM_LEAD_S) return true;
+    const armed = position <= p.startA && this.engine.armBeat({ startA: p.startA, seconds: p.seconds, grid: { beatA: p.beatA, periodA: p.periodA, beatB: p.beatB, periodB: p.periodB, rate: p.rate } });
+    diag('mix', 'arm', { ok: armed, leadMs: Math.round((p.startA - position) * 1000) });
+    if (armed) return true;
+    this.mix = { ...m, plan: { kind: 'plain', reason: 'late' } };
+    return false;
   }
 
   /**
@@ -1027,6 +1145,7 @@ class AudioSession {
     } else {
       this.engine.setNext(this.nextTrackFor(next), overlap);
     }
+    this.planNextMix();
     const entry = currentEntry(q);
     if (entry) {
       const now = playerState().now;
@@ -1625,6 +1744,10 @@ class AudioSession {
     await this.stop();
     this.engine.resetAudioMode();
   }
+}
+
+function round2(x: number): number {
+  return Math.round(x * 100) / 100;
 }
 
 function refreshAfterPlayback(item: BaseItemDto | undefined) {
