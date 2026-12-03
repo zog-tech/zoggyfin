@@ -518,3 +518,105 @@ describe('AudioMixer: Auto mix', () => {
     expect(t.mixer.armBeat(plan)).toBe(false);
   });
 });
+
+describe('AudioMixer: phase mix and plain crossfade at a point', () => {
+  /** A at 100 BPM (beats every 0.6 s), playing from 280 s; B cued at its first beat, 0.416 s. */
+  async function playing(cueAt: number, delayMs = 0, from = 280) {
+    const t = setup();
+    await t.mixer.load(a, null, 0, true);
+    t.mixer.setNext(b, true, cueAt);
+    const [first, second] = t.decks;
+    if (!first || !second) throw new Error('two decks');
+    first.duration = 291;
+    first.position = from;
+    first.play();
+    second.startDelayMs = delayMs;
+    return { t, first, second };
+  }
+
+  const phase = { kind: 'phase' as const, startA: 282, seconds: 1.2, startB: 0.416, periodA: 0.6 };
+
+  it('starts the next song at rate 1 with its beat on the planned beat, and crosses over the short overlap', async () => {
+    const { t, first, second } = await playing(0.416);
+    expect(t.mixer.armMix(phase)).toBe(true);
+    t.advance(1950);
+    expect(second.playing).toBe(false);
+    t.advance(50);
+    expect(second.playing).toBe(true);
+    expect(t.mixer.currentKey).toBe('b');
+    // The next song's beat sits on the current song's beat: the two run together from there.
+    t.advance(300);
+    expect(second.precisePosition() - 0.416).toBeCloseTo(first.precisePosition() - 282, 2);
+    t.advance(300);
+    expect(first.volume).toBeCloseTo(Math.SQRT1_2, 1);
+    t.advance(700);
+    expect(first.calls).toContain('release');
+    expect(second.volume).toBe(1);
+    // No rate change at any time, and nothing left ticking.
+    expect(second.rates.every((r) => r === 1)).toBe(true);
+    expect(t.ticking()).toBe(false);
+    expect(t.logs.find((l) => l.event === 'mix-start')?.data).toMatchObject({ kind: 'phase', rate: 1, beats: 2 });
+  });
+
+  it('learns the start delay from a phase mix, so the next one starts earlier', async () => {
+    const one = await playing(0.416, 80);
+    one.t.mixer.armMix(phase);
+    one.t.advance(2600);
+    const first = one.t.logs.find((l) => l.event === 'mix-first');
+    expect(first?.data).toMatchObject({ kind: 'phase' });
+    expect(first?.data.errorMs).toBeLessThanOrEqual(-60);
+    expect(first?.data.lagMs).toBeGreaterThanOrEqual(60);
+    expect(first?.data.lagMs).toBeLessThanOrEqual(80);
+    // Only one reading: no lock, no nudges.
+    expect(one.t.logs.filter((l) => l.event === 'mix-first')).toHaveLength(1);
+    expect(one.t.logs.some((l) => l.event === 'mix-lock')).toBe(false);
+  });
+
+  it('does not run a phase mix that is late, and falls back cleanly', async () => {
+    const { t, second } = await playing(0.416, 0, 282.1);
+    expect(t.mixer.armMix(phase)).toBe(false);
+    expect(t.logs.find((l) => l.event === 'mix-late')?.data).toMatchObject({ kind: 'phase' });
+    expect(t.mixer.beatArmed).toBe(false);
+    // The plain overlap still works.
+    expect(t.mixer.startOverlap(4)).toBe(true);
+    expect(second.playing).toBe(true);
+  });
+
+  it('ends a phase mix at once on pause, with the full volume', async () => {
+    const { t, first, second } = await playing(0.416);
+    t.mixer.armMix(phase);
+    t.advance(2300);
+    t.mixer.pause();
+    expect(first.calls).toContain('release');
+    expect(second.volume).toBe(1);
+    expect(second.rate).toBe(1);
+    expect(t.ticking()).toBe(false);
+    expect(t.logs.find((l) => l.event === 'mix-cancel')?.data).toMatchObject({ kind: 'phase', state: null });
+  });
+
+  it('starts a plain crossfade at a point from the music, with the next song at an offset', async () => {
+    const { t, first, second } = await playing(8, 0, 270);
+    expect(second.position).toBe(8);
+    expect(t.mixer.armMix({ kind: 'point', startA: 272, seconds: 6, startB: 8 })).toBe(true);
+    t.advance(2000);
+    expect(second.playing).toBe(true);
+    expect(second.precisePosition()).toBeCloseTo(8, 1);
+    t.advance(3000);
+    expect(first.volume).toBeCloseTo(Math.SQRT1_2, 1);
+    expect(second.volume).toBeCloseTo(Math.SQRT1_2, 1);
+    t.advance(3000);
+    expect(first.calls).toContain('release');
+    expect(second.volume).toBe(1);
+    expect(second.rates.every((r) => r === 1)).toBe(true);
+  });
+
+  it('still starts a plain crossfade a little late, at once', async () => {
+    const { t, second } = await playing(8, 0, 272.5);
+    expect(t.mixer.armMix({ kind: 'point', startA: 272, seconds: 6, startB: 8 })).toBe(true);
+    t.advance(50);
+    expect(second.playing).toBe(true);
+    // A late start teaches no delay.
+    t.advance(1000);
+    expect(t.logs.some((l) => l.event === 'mix-first')).toBe(false);
+  });
+});

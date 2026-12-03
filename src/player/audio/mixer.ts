@@ -19,14 +19,20 @@
  * - A cued song that fails goes back to the active deck's playlist.
  * - The second deck is made only when a crossfade first needs it.
  *
- * "Auto mix" (`automix/`): `armBeat` starts the overlap at a planned beat of
+ * "Auto mix" (`automix/`): `armMix` starts the overlap at a planned point of
  * the current song instead of "now". A timer fires a little before that
- * beat, earlier by the start delay measured on the last mixes. The new deck
- * plays at the mix rate; during the overlap the mixer reads both positions
- * about every 250 ms and the beat lock (`automix/beat-lock.ts`) nudges the
- * new deck's rate until the beats line up. After the overlap the rate eases
- * back to 1. Pause, seek, load, next, unload and a speed change end it all
- * at once: the rate goes back to the user's speed.
+ * point, earlier by the start delay measured on the last mixes. Three kinds
+ * (`MixStart`):
+ * - `beat`: the new deck plays at the mix rate; during the overlap the mixer
+ *   reads both positions about every 250 ms and the beat lock
+ *   (`automix/beat-lock.ts`) nudges the new deck's rate until the beats line
+ *   up. After the overlap the rate eases back to 1.
+ * - `phase`: the new deck starts at rate 1 with its beat on a beat of the
+ *   current song; no lock. Its first reading teaches the start delay.
+ * - `point`: a plain crossfade that starts at a point from the music; no
+ *   lock. Its first reading also teaches the start delay.
+ * Pause, seek, load, next, unload and a speed change end it all at once:
+ * the rate goes back to the user's speed.
  *
  * No native imports: the decks come from a factory, so it is unit-tested
  * with fake decks.
@@ -78,8 +84,12 @@ const MIN_OVERLAP_S = 0.5;
 const MEASURE_MS = 250;
 /** The rate step of the ramp back to 1 after a beat mix. */
 const RAMP_STEP_MS = 250;
-/** A planned start this late (in beats) still runs: the beat lock catches up. Later: no beat mix. */
+/** A planned beat mix this late (in beats) still runs: the beat lock catches up. Later: no beat mix. */
 const LATE_BEATS = 0.25;
+/** A planned phase mix this late still runs (no lock catches up). Later: no phase mix. */
+const LATE_PHASE_S = 0.03;
+/** A planned plain crossfade this late still runs. */
+const LATE_POINT_S = 1;
 /** The start delay learned from the last mixes is kept within this (seconds). */
 const MAX_START_LAG_S = 0.3;
 /** The new deck must have moved this far from its start before a reading counts. */
@@ -113,15 +123,30 @@ export interface BeatStart {
   grid: LockGrid;
 }
 
-/** The beat mix that runs: the overlap, then the ramp back to rate 1. */
-interface BeatRun {
-  grid: LockGrid;
-  lock: LockState;
+/**
+ * A mix the session planned: a beat mix (with the beat lock), a phase mix
+ * (rate 1, a beat on a beat, `periodA` for the log) or a plain crossfade at
+ * a point (rate 1).
+ */
+export type MixStart =
+  | ({ kind: 'beat' } & BeatStart)
+  | { kind: 'phase'; startA: number; seconds: number; startB: number; periodA: number }
+  | { kind: 'point'; startA: number; seconds: number; startB: number };
+
+/** The mix that runs: the overlap, then (a beat mix) the ramp back to rate 1. */
+interface MixRun {
+  kind: MixStart['kind'];
+  /** The beat lock of a beat mix; null for the others (the rate stays 1). */
+  grid: LockGrid | null;
+  lock: LockState | null;
+  /** The planned positions that go together. */
+  planA: number;
+  planB: number;
   /** The new song's position at its start, and when the last reading was. */
   startB: number;
   measuredAt: number;
   rate: number;
-  /** The first reading is the start delay: it is learned once. */
+  /** The first reading is the start delay: it is learned once (without a lock, only from a start that was on time). */
   learned: boolean;
 }
 
@@ -142,7 +167,7 @@ export class AudioMixer {
   private stopSteps: (() => void) | null = null;
   /** A beat mix that waits for its start, and the one that runs. */
   private armed: { cancel: () => void } | null = null;
-  private beat: BeatRun | null = null;
+  private beat: MixRun | null = null;
   private stopRamp: (() => void) | null = null;
   /** How late a deck starts after its play (seconds), learned from the beat lock's first reading. */
   private startLag = 0;
@@ -312,30 +337,39 @@ export class AudioMixer {
     old.dropLockScreen();
   }
 
-  /** True while a beat mix waits for its start. */
+  /** True while a planned mix waits for its start. */
   get beatArmed(): boolean {
     return this.armed !== null;
   }
 
-  /**
-   * Starts a beat mix (`automix/plan.ts`) when the current song reaches
-   * `startA`. False when no song is cued, a mix waits or runs already, or
-   * the start has passed by more than a quarter beat: the caller then fades
-   * the plain way.
-   */
+  /** Starts a beat mix: `armMix` with the kind `beat`. */
   armBeat(b: BeatStart): boolean {
+    return this.armMix({ kind: 'beat', ...b });
+  }
+
+  /**
+   * Starts a planned mix (`automix/plan.ts`) when the current song reaches
+   * `startA`. False when no song is cued, a mix waits or runs already, or
+   * the start has passed by more than its kind allows (a quarter beat for a
+   * beat mix, `LATE_PHASE_S` for a phase mix, `LATE_POINT_S` for a plain
+   * one): the caller then fades the plain way.
+   */
+  armMix(m: MixStart): boolean {
     if (this.other.kind !== 'cued' || !this.spare || this.armed || this.beat) return false;
-    // The cued song may start a little before its beat (a deck skips a start seek under 0.5 s):
-    // it then starts earlier by the time it takes to reach the beat.
-    const behind = Math.max(0, b.startB - this.other.start);
-    const lead = b.startA - behind / b.grid.rate - this.active.precisePosition() - this.startLag;
-    if (lead < -LATE_BEATS * b.grid.periodA) {
-      this.log('mix-late', { leadMs: Math.round(lead * 1000) });
+    const rate = m.kind === 'beat' ? m.grid.rate : 1;
+    // The cued song may start a little before its planned point (a deck skips a start seek under
+    // 0.5 s): it then starts earlier by the time it takes to reach that point.
+    const behind = Math.max(0, m.startB - this.other.start);
+    const lead = m.startA - behind / rate - this.active.precisePosition() - this.startLag;
+    const late = m.kind === 'beat' ? LATE_BEATS * m.grid.periodA : m.kind === 'phase' ? LATE_PHASE_S : LATE_POINT_S;
+    if (lead < -late) {
+      this.log('mix-late', { kind: m.kind, leadMs: Math.round(lead * 1000) });
       return false;
     }
+    const onTime = lead >= 0;
     const cancel = this.clock.after(Math.max(0, lead * 1000), () => {
       this.armed = null;
-      this.startBeat(b);
+      this.startMix(m, onTime);
     });
     this.armed = { cancel };
     return true;
@@ -351,23 +385,32 @@ export class AudioMixer {
     this.disarm();
   }
 
-  private startBeat(b: BeatStart) {
+  private startMix(m: MixStart, onTime: boolean) {
     if (this.other.kind !== 'cued' || !this.spare) return;
     const startB = this.other.start;
-    this.spare.setRate(b.grid.rate);
-    if (!this.startOverlap(b.seconds)) {
+    const grid = m.kind === 'beat' ? m.grid : null;
+    const rate = grid ? grid.rate : this.rate;
+    if (grid) this.spare.setRate(rate);
+    if (!this.startOverlap(m.seconds)) {
       this.spare.setRate(this.rate);
       return;
     }
-    this.beat = { grid: b.grid, lock: startLock(this.clock.now()), startB, measuredAt: this.clock.now(), rate: b.grid.rate, learned: false };
-    this.log('mix-start', { rate: round(b.grid.rate, 4), lagMs: Math.round(this.startLag * 1000), beats: Math.round(b.seconds / b.grid.periodA) });
+    const now = this.clock.now();
+    // Without a lock, a late start would teach a wrong delay: it is not learned from.
+    this.beat = { kind: m.kind, grid, lock: grid ? startLock(now) : null, planA: m.startA, planB: m.startB, startB, measuredAt: now, rate, learned: !grid && !onTime };
+    const beats = m.kind === 'beat' ? Math.round(m.seconds / m.grid.periodA) : m.kind === 'phase' ? Math.round(m.seconds / m.periodA) : null;
+    this.log('mix-start', { kind: m.kind, rate: round(rate, 4), lagMs: Math.round(this.startLag * 1000), beats, seconds: round(m.seconds, 2) });
   }
 
-  /** One reading of the two positions during a beat mix: the lock moves, the new deck's rate follows. */
+  /**
+   * One reading of the two positions during a mix. The first one teaches the
+   * start delay; in a beat mix the lock moves and the new deck's rate follows.
+   */
   private measure() {
     const run = this.beat;
     const tail = this.spare;
     if (!run || !tail || this.other.kind !== 'tail') return;
+    if (!run.grid && run.learned) return;
     const now = this.clock.now();
     if (now - run.measuredAt < MEASURE_MS) return;
     run.measuredAt = now;
@@ -376,19 +419,20 @@ export class AudioMixer {
     const posB = this.active.precisePosition();
     const posA = (a1 + tail.precisePosition()) / 2;
     const moved = posB > run.startB + MOVED_S;
-    const error = moved ? phaseError(run.grid, posA, posB) : null;
+    // Without a lock the rate is 1, so the error is the time error itself (the grids may differ).
+    const error = !moved ? null : run.grid ? phaseError(run.grid, posA, posB) : posB - run.planB - (posA - run.planA) * run.rate;
     if (error !== null && !run.learned) {
       // The first reading, before any nudge, is how late the new deck started (negative: late).
       run.learned = true;
       this.startLag = Math.max(0, Math.min(MAX_START_LAG_S, this.startLag - error));
-      this.log('mix-first', { errorMs: Math.round(error * 1000), lagMs: Math.round(this.startLag * 1000) });
+      this.log('mix-first', { kind: run.kind, errorMs: Math.round(error * 1000), lagMs: Math.round(this.startLag * 1000) });
     }
-    this.moveLock({ type: 'measure', at: now, error }, error);
+    if (run.grid) this.moveLock({ type: 'measure', at: now, error }, error);
   }
 
   private moveLock(e: Parameters<typeof lockTransition>[1], error: number | null = null) {
     const run = this.beat;
-    if (!run) return;
+    if (!run || !run.grid || !run.lock) return;
     const prev = run.lock;
     run.lock = lockTransition(prev, e);
     const rate = lockRate(run.lock, run.grid.rate, this.clock.now(), RAMP_STEP_MS);
@@ -412,7 +456,7 @@ export class AudioMixer {
   /** Pause, seek, load, next, unload, a speed change: no beat mix any more, the user's speed at once. */
   private cancelBeat() {
     this.disarm();
-    if (this.beat) this.log('mix-cancel', { state: this.beat.lock.kind });
+    if (this.beat) this.log('mix-cancel', { kind: this.beat.kind, state: this.beat.lock?.kind ?? null });
     this.endBeat();
   }
 
@@ -430,10 +474,14 @@ export class AudioMixer {
     this.measure();
   }
 
-  /** The overlap ran to its end (or the old song ended): a beat mix eases back to rate 1. */
+  /** The overlap ran to its end (or the old song ended): a beat mix eases back to rate 1, another mix is over. */
   private finishOverlap() {
     this.endOverlap();
     if (!this.beat) return;
+    if (!this.beat.lock) {
+      this.endBeat();
+      return;
+    }
     this.moveLock({ type: 'overlap-end', at: this.clock.now() });
     if (!this.beat) return;
     this.stopRamp = this.clock.every(RAMP_STEP_MS, () => this.moveLock({ type: 'tick', at: this.clock.now() }));
