@@ -18,7 +18,11 @@ first commit to today. All of it was built in the first weeks of the project.
   start of the next one, from about 45 s of each that the server sends (about 1 MB a song, also on
   mobile data, kept as a few numbers per song). Where both beats are clear and the tempos are close, the next song
   starts on a beat at the current song's tempo, the volumes cross over a whole number of beats,
-  and the new song then goes back to its own tempo. Everywhere else the plain crossfade stays.
+  and the new song then goes back to its own tempo. Where both beats are clear but the tempos are
+  far apart, the next song starts at its own speed with its first beat on a beat of the current
+  song, and the overlap is a short 2 to 4 beats. Every change also follows the music, not the
+  clock: the overlap ends before the current song's fade-out or trailing silence, and the next song
+  starts after a silent or very quiet lead-in (at most 20 s skipped at the end, 15 s at the start).
   Off in Lite mode, at another speed, in together sessions and between songs of one album.
 
 - **Share the web link of an extension entry.** A feed entry and an entry page can carry an
