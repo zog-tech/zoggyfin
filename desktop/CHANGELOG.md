@@ -4,6 +4,12 @@ Each section is the notes of one release. `pnpm desktop:publish` puts the sectio
 version into `latest.json` (the update card shows it) and into the GitHub release.
 Write one short line per item.
 
+## 0.1.20 (2026-12-02)
+
+- Music: Crossfade songs now mixes on the beat and skips the silent end of a song
+- Share the web link of a YouTube video or song
+- Search: typing stays smooth with a large library
+
 ## 0.1.19 (2026-11-27)
 
 - Remote control: a phone signed in to the same account can play, pause, seek, skip, mute and set the volume of the Mac app (Play on… and the Remote screen)
