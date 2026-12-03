@@ -28,6 +28,8 @@
  * 6. Sound: the first and the last time with sound (40 dB under the loud
  *    part), and `fadeStart`, from where the sound stays 6 dB or more under
  *    its usual level up to its end (a fade-out or a quiet ending).
+ * 7. Loudness (`loudness.ts`): where the piece's quiet tail starts and where
+ *    its full part starts (14 dB under the loud frames' median).
  *
  * The work is split into slices of about 8 ms with `pause()` between them,
  * so a slow phone keeps its UI responsive. Times are seconds from the start of the piece.
@@ -35,6 +37,7 @@
  * Pure, so it is unit-tested.
  */
 import { createRealFft } from './fft';
+import { loudnessPoints } from './loudness';
 
 export interface BeatGrid {
   /** Beats per minute: 60 / period. */
@@ -50,6 +53,10 @@ export interface BeatGrid {
   soundEnd: number;
   /** From here to `soundEnd` the sound stays well under its usual level (equal to `soundEnd` when it does not fade). */
   fadeStart: number;
+  /** From here to the end the level stays quiet (`loudness.ts`); the length when it is loud to the end. */
+  quietStart: number;
+  /** The first time the level is full (`loudness.ts`). */
+  fullStart: number;
   /** The length of the piece, in seconds. */
   length: number;
 }
@@ -446,7 +453,7 @@ export async function analyseBeats(samples: Float32Array, sampleRate: number, op
   if (length < 8) return null;
   const hop = Math.max(16, Math.round((sampleRate * 128) / 11025));
   const hopSec = hop / sampleRate;
-  const sound = soundSpan(samples, sampleRate);
+  const sound = { ...soundSpan(samples, sampleRate), ...loudnessPoints(samples, sampleRate) };
   const slicer = new Slicer(opts);
   const envs = await onsetEnvelopes(samples, sampleRate, hop, slicer);
   if (!envs) return null;

@@ -1,8 +1,8 @@
 /**
  * Auto mix analyses: fetches a short PCM piece of a song from the server
  * (`stream-url.ts` `pcmPieceUrl`: about 45 s, 1 MB), finds its beats
- * (`beats.ts`) and saves the result per account and song (`cache.ts`,
- * MMKV `audio.automix.v1`). The session asks for the end of the current
+ * and its loudness points (`beats.ts`, `loudness.ts`) and saves the result
+ * per account and song (`cache.ts`, MMKV `audio.automix.v2`). The session asks for the end of the current
  * song and the start of the next one as soon as the next one is cued, long
  * before the change.
  *
@@ -21,10 +21,11 @@ import { shortId } from '@/lib/diag-log';
 import { diag } from '@/lib/diag-store';
 import { randomId } from '@/lib/id';
 import { readJson, writeJson } from '@/storage/json';
+import { storage } from '@/storage/kv';
 
 import { PCM_BYTES_PER_SECOND } from '../stream-url';
 import { analyseBeats } from './beats';
-import { type AutomixCache, CACHE_KEY, cacheGet, cachePut, type Part, readCache, type SongBeats } from './cache';
+import { type AutomixCache, CACHE_KEY, cacheGet, OLD_CACHE_KEYS, cachePut, type Part, readCache, type SongBeats } from './cache';
 import { fetchPcm } from './pcm';
 import { pieceOf } from './plan';
 import { readWav } from './wav';
@@ -71,7 +72,11 @@ class AutomixAnalyses {
   private runner = createSerialRunner(() => this.drain());
 
   private store(): AutomixCache {
-    this.cache ??= readCache(readJson<unknown>(CACHE_KEY, null));
+    if (!this.cache) {
+      // An older version has no loudness points: its songs are analysed again.
+      for (const key of OLD_CACHE_KEYS) storage.remove(key);
+      this.cache = readCache(readJson<unknown>(CACHE_KEY, null));
+    }
     return this.cache;
   }
 
@@ -146,6 +151,8 @@ class AutomixAnalyses {
       item: shortId(song.itemId),
       bpm: grid ? Math.round(grid.bpm * 100) / 100 : null,
       confidence: grid ? Math.round(grid.confidence * 100) / 100 : null,
+      quiet: piece ? Math.round(piece.quietStart * 10) / 10 : null,
+      full: piece ? Math.round(piece.fullStart * 10) / 10 : null,
       kb: Math.round((bytes?.length ?? 0) / 1024),
       fetchMs: fetchedMs,
       ms: Date.now() - began - fetchedMs,
