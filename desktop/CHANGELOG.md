@@ -6,7 +6,7 @@ Write one short line per item.
 
 ## 0.1.20 (2026-12-02)
 
-- Music: Auto mix (Settings, Playback), a crossfade that starts the next song on the beat
+- Music: Crossfade songs now mixes on the beat and skips the silent end of a song
 - Share the web link of a YouTube video or song
 - Search: typing stays smooth with a large library
 
