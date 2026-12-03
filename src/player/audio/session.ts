@@ -10,11 +10,12 @@
  * requests and the sleep timer. Only ids, kinds and counts: no names.
  *
  * "Auto mix" (`automix/`): when the next song is cued for a crossfade, the
- * session asks for the beat analyses of the end of this song and the start
- * of the next one, plans the change (`automix/plan.ts`, area `mix` in the
- * log), cues the next song at its first beat and arms the mixer about 2 s
- * before the planned beat. A plan that cannot run (late, no beats, another
- * speed) leaves the plain crossfade.
+ * session asks for the analyses of the end of this song and the start of the
+ * next one, plans the change (`automix/plan.ts`: a beat mix, a phase mix, or
+ * a plain crossfade at points from the music; area `mix` in the log), cues
+ * the next song at its planned start and arms the mixer about 2 s before the
+ * planned point. A plan that cannot run (late, another speed) or a change
+ * with no analyses leaves the plain crossfade by the clock.
  */
 import type { Api } from '@jellyfin/sdk';
 import * as Network from 'expo-network';
@@ -52,6 +53,7 @@ import type { StreamServer } from '../stream';
 import { chapterAt, chaptersOf } from '../timeline';
 import type { PlayRequest } from '../types';
 import { type AudioEngineEvent, audioEngine, type EngineTrack } from './engine';
+import type { MixStart } from './mixer';
 import { type AudioItem, artistLine, isAudioItemLike, slimItem } from './item';
 import { isLongFormItem, isLongFormList } from './long-form';
 import { fromLyricDto, mayHaveLyrics } from './lyrics';
@@ -85,7 +87,7 @@ import { isCatalogSong } from './catalog';
 import { linkCatalogSong } from './catalog-links';
 import { liteNow } from '@/platform/lite-now';
 import { automix, type MixSong, type MixSource } from './automix';
-import { type MixPlan, planMix } from './automix/plan';
+import { type MixPlan, type MixPoints, planMix } from './automix/plan';
 import { fadeBetween, fadeGain, fadeLength, type FadePoint, inFadeWindow, overlapDue } from './crossfade';
 import { pickRadio, RADIO_BATCH, type RadioConditions, radioPluginSeeds, radioSeeds, radioWanted, rememberPlayed } from './radio';
 import { sleepDue, sleepFadeVolume, sleepOff, type SleepTimer } from './sleep-timer';
@@ -223,10 +225,10 @@ class AudioSession {
 
   constructor() {
     this.engine.subscribe(this.onEngine);
-    // Auto mix: plan when an analysis arrives or the setting changes; drop the analyses of another account.
+    // Auto mix: plan when an analysis arrives or the crossfade length changes; drop the analyses of another account.
     automix().onChange(() => this.planNextMix());
     usePlaybackSettings.subscribe((s, prev) => {
-      if (s.automix !== prev.automix || s.fadeSeconds !== prev.fadeSeconds) this.planNextMix();
+      if (s.fadeSeconds !== prev.fadeSeconds) this.planNextMix();
     });
     useSessionStore.subscribe((s, prev) => {
       if (s.session?.serverId !== prev.session?.serverId || s.session?.userId !== prev.session?.userId) automix().reset();
@@ -828,10 +830,10 @@ class AudioSession {
 
   // ---- Auto mix -------------------------------------------------------------------
 
-  /** Auto mix applies: the switch, a crossfade length, not Lite mode. */
+  /** Auto mix is part of the crossfade: it applies with a crossfade length, not in Lite mode. */
   private automixOn(): boolean {
     const s = usePlaybackSettings.getState();
-    return s.automix && s.fadeSeconds > 0 && !liteNow();
+    return s.fadeSeconds > 0 && !liteNow();
   }
 
   /** A song Auto mix can analyse: a library song of the active server, not long-form, with a length, while online. */
@@ -887,35 +889,54 @@ class AudioSession {
     // The analyses are on their way: `onChange` plans again.
     if (outro === undefined || intro === undefined) return;
     let plan = planMix(outro, intro, { seconds: usePlaybackSettings.getState().fadeSeconds, durationA: a.duration, speed: playerState().rate || 1 });
-    if (plan.kind === 'beat' && this.engine.livePosition() > plan.startA - MIX_ARM_LEAD_S) plan = { kind: 'plain', reason: 'late' };
+    const at = mixPoints(plan);
+    if (at && this.engine.livePosition() > at.startA - MIX_ARM_LEAD_S) plan = { kind: 'plain', reason: 'late' };
     this.mix = { from: entry.key, to: next.key, plan };
-    diag(
-      'mix',
-      'plan',
-      plan.kind === 'beat'
-        ? { kind: 'beat', bpmA: round2(plan.bpmA), bpmB: round2(plan.bpmB), rate: Math.round(plan.rate * 10_000) / 10_000, beats: plan.beats, startA: round2(plan.startA), startB: round2(plan.startB) }
-        : { kind: 'plain', reason: plan.reason, bpmA: outro ? round2(outro.bpm) : null, bpmB: intro ? round2(intro.bpm) : null },
-    );
-    if (plan.kind !== 'beat') return;
+    const points = mixPoints(plan);
+    diag('mix', 'plan', {
+      kind: plan.kind,
+      reason: plan.kind === 'plain' ? plan.reason : null,
+      bpmA: outro ? round2(outro.bpm) : null,
+      bpmB: intro ? round2(intro.bpm) : null,
+      confA: outro ? round2(outro.confidence) : null,
+      confB: intro ? round2(intro.confidence) : null,
+      rate: plan.kind === 'beat' ? Math.round(plan.rate * 10_000) / 10_000 : null,
+      beats: plan.kind === 'plain' ? null : plan.beats,
+      align: plan.kind === 'phase' ? plan.align : null,
+      startA: points ? round2(points.startA) : null,
+      startB: points ? round2(points.startB) : null,
+      overlap: points ? round2(points.seconds) : null,
+      quietA: outro ? round2(outro.quietStart) : null,
+      fullB: intro ? round2(intro.fullStart) : null,
+    });
+    if (!points) return;
     // A deck does not seek for a start under 0.5 s: such a song is cued at 0, and the mixer starts it earlier.
-    const cueAt = plan.startB < 0.5 ? 0 : plan.startB;
+    const cueAt = points.startB < 0.5 ? 0 : points.startB;
     const track = this.trackFor(next, cueAt);
     if (track) this.engine.setNext(track, true, cueAt);
   }
 
   /**
-   * Auto mix: true while a beat plan for this change waits for its beat
-   * (the plain overlap must not start). Arms the mixer about 2 s before the
-   * beat. A plan that missed its beat turns plain.
+   * Auto mix: true while a timed plan for this change (beat, phase, or plain
+   * with points) waits for its start (the clock overlap must not start). Arms
+   * the mixer about 2 s before the start. A plan that missed its start turns
+   * plain (`late`).
    */
   private armMix(from: string, to: string, position: number): boolean {
     const m = this.mix;
-    if (!m || m.plan.kind !== 'beat' || m.from !== from || m.to !== to) return false;
+    const at = m ? mixPoints(m.plan) : null;
+    if (!m || !at || m.from !== from || m.to !== to) return false;
     const p = m.plan;
     if (this.engine.beatArmed) return true;
-    if (position < p.startA - MIX_ARM_LEAD_S) return true;
-    const armed = position <= p.startA && this.engine.armBeat({ startA: p.startA, seconds: p.seconds, startB: p.startB, grid: { beatA: p.beatA, periodA: p.periodA, beatB: p.beatB, periodB: p.periodB, rate: p.rate } });
-    diag('mix', 'arm', { ok: armed, leadMs: Math.round((p.startA - position) * 1000) });
+    if (position < at.startA - MIX_ARM_LEAD_S) return true;
+    const start: MixStart =
+      p.kind === 'beat'
+        ? { kind: 'beat', startA: p.startA, seconds: p.seconds, startB: p.startB, grid: { beatA: p.beatA, periodA: p.periodA, beatB: p.beatB, periodB: p.periodB, rate: p.rate } }
+        : p.kind === 'phase'
+          ? { kind: 'phase', startA: p.startA, seconds: p.seconds, startB: p.startB, periodA: p.periodA }
+          : { kind: 'point', ...at };
+    const armed = position <= at.startA + 1 && this.engine.armMix(start);
+    diag('mix', 'arm', { kind: p.kind, ok: armed, leadMs: Math.round((at.startA - position) * 1000) });
     if (armed) return true;
     this.mix = { ...m, plan: { kind: 'plain', reason: 'late' } };
     return false;
@@ -1750,6 +1771,12 @@ class AudioSession {
 
 function round2(x: number): number {
   return Math.round(x * 100) / 100;
+}
+
+/** Where a timed Auto mix plan starts in each song, and its overlap; null for the clock crossfade. */
+function mixPoints(plan: MixPlan): MixPoints | null {
+  if (plan.kind !== 'plain') return { startA: plan.startA, startB: plan.startB, seconds: plan.seconds };
+  return plan.points ?? null;
 }
 
 function refreshAfterPlayback(item: BaseItemDto | undefined) {

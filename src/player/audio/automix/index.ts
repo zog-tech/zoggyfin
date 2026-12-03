@@ -1,8 +1,8 @@
 /**
  * Auto mix analyses: fetches a short PCM piece of a song from the server
  * (`stream-url.ts` `pcmPieceUrl`: about 45 s, 1 MB), finds its beats
- * (`beats.ts`) and saves the result per account and song (`cache.ts`,
- * MMKV `audio.automix.v1`). The session asks for the end of the current
+ * and its loudness points (`beats.ts`, `loudness.ts`) and saves the result
+ * per account and song (`cache.ts`, MMKV `audio.automix.v2`). The session asks for the end of the current
  * song and the start of the next one as soon as the next one is cued, long
  * before the change.
  *
@@ -12,9 +12,6 @@
  *   it stops at its next slice and saves nothing.
  * - A piece that cannot be fetched is not asked again in this app session.
  * - The analysis yields to the event loop every few milliseconds.
- * - On a phone it fetches only on Wi-Fi or Ethernet (about 2 MB per song
- *   change). On mobile data the song gets the plain crossfade, and the
- *   piece is asked again at the next change.
  *
  * It writes the player log (area `mix`): what was analysed, the tempo, the
  * confidence, the time and the size. Ids only.
@@ -23,14 +20,12 @@ import { createGate, createSerialRunner } from '@/lib/async-gate';
 import { shortId } from '@/lib/diag-log';
 import { diag } from '@/lib/diag-store';
 import { randomId } from '@/lib/id';
-import { networkSource } from '@/servers/network-source';
 import { readJson, writeJson } from '@/storage/json';
-import { isNativeTV } from '@/platform/tv';
-import { Platform } from 'react-native';
+import { storage } from '@/storage/kv';
 
 import { PCM_BYTES_PER_SECOND } from '../stream-url';
 import { analyseBeats } from './beats';
-import { type AutomixCache, CACHE_KEY, cacheGet, cachePut, type Part, readCache, type SongBeats } from './cache';
+import { type AutomixCache, CACHE_KEY, cacheGet, OLD_CACHE_KEYS, cachePut, type Part, readCache, type SongBeats } from './cache';
 import { fetchPcm } from './pcm';
 import { pieceOf } from './plan';
 import { readWav } from './wav';
@@ -64,19 +59,6 @@ interface Job {
   part: Part;
 }
 
-const isPhone = (Platform.OS === 'ios' || Platform.OS === 'android') && !isNativeTV;
-
-/** True when a piece may be fetched now: always off phones, else only on Wi-Fi or Ethernet. */
-async function networkAllows(): Promise<boolean> {
-  if (!isPhone) return true;
-  try {
-    const net = await networkSource.snapshot();
-    return net?.type === 'wifi' || net?.type === 'ethernet';
-  } catch {
-    return false;
-  }
-}
-
 function yieldNow(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
@@ -90,7 +72,11 @@ class AutomixAnalyses {
   private runner = createSerialRunner(() => this.drain());
 
   private store(): AutomixCache {
-    this.cache ??= readCache(readJson<unknown>(CACHE_KEY, null));
+    if (!this.cache) {
+      // An older version has no loudness points: its songs are analysed again.
+      for (const key of OLD_CACHE_KEYS) storage.remove(key);
+      this.cache = readCache(readJson<unknown>(CACHE_KEY, null));
+    }
     return this.cache;
   }
 
@@ -138,11 +124,6 @@ class AutomixAnalyses {
   private async analyse(job: Job, token: number): Promise<void> {
     const { source, song, part } = job;
     if (this.beats(source.account, song.itemId)?.[part] !== undefined) return;
-    if (!(await networkAllows())) {
-      diag('mix', 'skip-network', { part, item: shortId(song.itemId) });
-      return;
-    }
-    if (!this.gate.current(token)) return;
     const start = part === 'outro' ? Math.max(0, song.duration - PIECE_S) : 0;
     const playSessionId = randomId().replace(/-/g, '');
     const began = Date.now();
@@ -170,6 +151,8 @@ class AutomixAnalyses {
       item: shortId(song.itemId),
       bpm: grid ? Math.round(grid.bpm * 100) / 100 : null,
       confidence: grid ? Math.round(grid.confidence * 100) / 100 : null,
+      quiet: piece ? Math.round(piece.quietStart * 10) / 10 : null,
+      full: piece ? Math.round(piece.fullStart * 10) / 10 : null,
       kb: Math.round((bytes?.length ?? 0) / 1024),
       fetchMs: fetchedMs,
       ms: Date.now() - began - fetchedMs,

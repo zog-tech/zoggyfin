@@ -61,10 +61,8 @@ export interface PlaybackSettings {
   liteMode: LiteChoice;
   /** Music: similar songs play when the queue ends (`player/audio/radio.ts`). */
   autoplaySimilar: boolean;
-  /** Music: "Crossfade songs", in seconds; 0 is off (`player/audio/crossfade.ts`). */
+  /** Music: "Crossfade songs", in seconds; 0 is off (`player/audio/crossfade.ts`). It lines up the beats where it can (`player/audio/automix/`). */
   fadeSeconds: number;
-  /** Music: "Auto mix", a beat-matched crossfade where it can (`player/audio/automix/`). Needs the crossfade on. */
-  automix: boolean;
   /** TV: the top speed of a held Left or Right in the video player, 240 for 240× (`player/hold-seek.ts`). */
   holdSeekTop: number;
 }
@@ -84,7 +82,6 @@ export const DEFAULT_PLAYBACK_SETTINGS: PlaybackSettings = {
   liteMode: 'auto',
   autoplaySimilar: true,
   fadeSeconds: 0,
-  automix: false,
   holdSeekTop: DEFAULT_HOLD_TOP,
 };
 
@@ -110,7 +107,6 @@ export const usePlaybackSettings = create<Store>((set, get) => ({
       liteMode: s.liteMode,
       autoplaySimilar: s.autoplaySimilar,
       fadeSeconds: s.fadeSeconds,
-      automix: s.automix,
       holdSeekTop: s.holdSeekTop,
     };
     writeJson(KEY, saved);
