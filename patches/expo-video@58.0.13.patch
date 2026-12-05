@@ -101,10 +101,10 @@ index 0000000000000000000000000000000000000000..c5183d9a24b8a0cff14262b6b1013c1c
 +}
 diff --git a/android/src/main/java/expo/modules/video/player/ZoggyfinRenderers.kt b/android/src/main/java/expo/modules/video/player/ZoggyfinRenderers.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..65cc8a36a48b801e7514e90005deeba99ed462da
+index 0000000000000000000000000000000000000000..eb0ac4abecee6bffcba1a496dfc4f72d7b035b9d
 --- /dev/null
 +++ b/android/src/main/java/expo/modules/video/player/ZoggyfinRenderers.kt
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,93 @@
 +package expo.modules.video.player
 +
 +import android.content.Context
@@ -118,6 +118,7 @@ index 0000000000000000000000000000000000000000..65cc8a36a48b801e7514e90005deeba9
 +import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 +import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 +import androidx.media3.exoplayer.video.VideoRendererEventListener
++import java.util.concurrent.ConcurrentHashMap
 +
 +/**
 + * Zoggyfin: the renderers of the player. The defaults, with two changes:
@@ -179,7 +180,8 @@ index 0000000000000000000000000000000000000000..65cc8a36a48b801e7514e90005deeba9
 +internal class MediaTekSurfaceVideoRenderer(builder: Builder) : MediaCodecVideoRenderer(builder) {
 +  override fun codecNeedsSetOutputSurfaceWorkaround(name: String): Boolean {
 +    if (isMediaTek(name)) {
-+      Log.i(TAG, "Surface workaround on for $name")
++      // Media3 asks often (every few hundred ms while it plays): log each decoder once per process.
++      if (logged.add(name)) Log.i(TAG, "Surface workaround on for $name")
 +      return true
 +    }
 +    return super.codecNeedsSetOutputSurfaceWorkaround(name)
@@ -191,6 +193,7 @@ index 0000000000000000000000000000000000000000..65cc8a36a48b801e7514e90005deeba9
 +
 +  companion object {
 +    private const val TAG = "ZoggyfinVideo"
++    private val logged: MutableSet<String> = ConcurrentHashMap.newKeySet()
 +
 +    fun isMediaTek(name: String): Boolean = name.startsWith("c2.mtk.", ignoreCase = true) || name.startsWith("OMX.MTK.", ignoreCase = true)
 +  }
