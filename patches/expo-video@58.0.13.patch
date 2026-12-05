@@ -14,10 +14,10 @@ index 7ccce9681477328701755792fdc3bab09b428e30..c554959fb5a555aac57ab01eb50d19ba
    private val listeners: MutableList<WeakReference<VideoPlayerListener>> = mutableListOf()
 diff --git a/android/src/main/java/expo/modules/video/player/ZoggyfinAudioOutput.kt b/android/src/main/java/expo/modules/video/player/ZoggyfinAudioOutput.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..2f20917ec905f2fb9f7bf8f02c297807fb5167e8
+index 0000000000000000000000000000000000000000..de6215985de8df410d00c8ac12aecd9caacc0e1e
 --- /dev/null
 +++ b/android/src/main/java/expo/modules/video/player/ZoggyfinAudioOutput.kt
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,91 @@
 +package expo.modules.video.player
 +
 +import android.content.Context
@@ -28,6 +28,8 @@ index 0000000000000000000000000000000000000000..2f20917ec905f2fb9f7bf8f02c297807
 +import androidx.media3.exoplayer.audio.AudioOffloadSupport
 +import androidx.media3.exoplayer.audio.AudioSink
 +import androidx.media3.exoplayer.audio.ForwardingAudioSink
++import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
++import java.util.concurrent.ConcurrentHashMap
 +
 +/**
 + * Zoggyfin: the audio output of the player.
@@ -37,8 +39,9 @@ index 0000000000000000000000000000000000000000..2f20917ec905f2fb9f7bf8f02c297807
 + * (a MediaTek Android TV) that output reports a bad playback position, so the
 + * video renderer takes most frames as late and drops them: Dolby channels
 + * played at 7 to 13 frames a second. So the player decodes encoded audio to
-+ * PCM, unless the user turned passthrough on (Settings, Playback: "Send Dolby
-+ * audio to a receiver"). The app writes that choice to the shared preferences
++ * PCM when the device has a decoder for it, unless the user turned passthrough
++ * on (Settings, Playback: "Send Dolby audio to a receiver"). A format with no
++ * decoder still goes out as passthrough when the output takes it. The app writes that choice to the shared preferences
 + * below (modules/zoggyfin-native, `ZoggyfinAndroidModule.setAudioPassthrough`)
 + * before it makes a player. A change applies to the next player.
 + */
@@ -65,20 +68,46 @@ index 0000000000000000000000000000000000000000..2f20917ec905f2fb9f7bf8f02c297807
 +}
 +
 +/**
-+ * Says no to every encoded format, so the audio renderer decodes it with a
-+ * MediaCodec decoder and sends PCM. PCM goes on to the default sink as before.
++ * Says no to an encoded format that the device can decode, so the audio
++ * renderer decodes it with a MediaCodec decoder and sends PCM. The order:
++ * a decoder exists, decode to PCM; no decoder but the output takes the
++ * format, passthrough; neither, unsupported (as in the default sink). Android
++ * has no software AC3 or E-AC3 decoder, so refusing a format with no decoder
++ * would leave the track with no way to play. PCM goes on to the default sink
++ * as before.
 + */
 +@UnstableApi
 +internal class PcmOnlyAudioSink(sink: AudioSink) : ForwardingAudioSink(sink) {
 +  override fun supportsFormat(format: Format): Boolean = getFormatSupport(format) != AudioSink.SINK_FORMAT_UNSUPPORTED
 +
 +  override fun getFormatSupport(format: Format): Int =
-+    if (isEncoded(format)) AudioSink.SINK_FORMAT_UNSUPPORTED else super.getFormatSupport(format)
++    if (decodesToPcm(format)) AudioSink.SINK_FORMAT_UNSUPPORTED else super.getFormatSupport(format)
 +
 +  override fun getFormatOffloadSupport(format: Format): AudioOffloadSupport =
-+    if (isEncoded(format)) AudioOffloadSupport.DEFAULT_UNSUPPORTED else super.getFormatOffloadSupport(format)
++    if (decodesToPcm(format)) AudioOffloadSupport.DEFAULT_UNSUPPORTED else super.getFormatOffloadSupport(format)
 +
-+  private fun isEncoded(format: Format): Boolean = format.sampleMimeType != MimeTypes.AUDIO_RAW
++  /** True for an encoded format with a decoder on the device. */
++  private fun decodesToPcm(format: Format): Boolean {
++    val mime = format.sampleMimeType ?: return false
++    if (mime == MimeTypes.AUDIO_RAW) return false
++    return hasDecoder(format, mime)
++  }
++
++  private companion object {
++    /** The answer per MIME type: the sink asks often, and the decoders do not change while the app runs. */
++    private val decoders = ConcurrentHashMap<String, Boolean>()
++
++    fun hasDecoder(format: Format, mime: String): Boolean = decoders.getOrPut(mime) {
++      // E-AC3-JOC plays on an E-AC3 decoder and DTS-HD on a DTS decoder, as in MediaCodecAudioRenderer.
++      found(mime) || MediaCodecUtil.getAlternativeCodecMimeType(format)?.let { found(it) } == true
++    }
++
++    private fun found(mime: String): Boolean = try {
++      MediaCodecUtil.getDecoderInfos(mime, /* secure= */ false, /* tunneling= */ false).isNotEmpty()
++    } catch (e: MediaCodecUtil.DecoderQueryException) {
++      false
++    }
++  }
 +}
 diff --git a/ios/NowPlayingManager.swift b/ios/NowPlayingManager.swift
 index a8f92a5f4599b8f8a348c6d104c77965afea0892..f0da5406eb54ca4d466849cc9b55b6c4808bc7fb 100644

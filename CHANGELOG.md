@@ -417,7 +417,8 @@ first commit to today. All of it was built in the first weeks of the project.
   Atmos) played at 7 to 13 frames a second, while the same video with AAC sound played smoothly.
   The player sent the Dolby sound to the TV as it was, and the TV's audio output reported a
   wrong position, so the player dropped most video frames as late. The player now decodes Dolby
-  and DTS sound to PCM itself. With an AV receiver or a soundbar, turn on Settings, Playback,
+  and DTS sound to PCM itself when the device has a decoder for it. A device with no decoder still
+  sends the sound as it is, as before, when its output takes it. With an AV receiver or a soundbar, turn on Settings, Playback,
   "Send Dolby audio to a receiver" to send the sound as it is again. Needs a new native build.
 - **Typing in a search field no longer waits for the results.** The search fields of Live TV,
   Films and Series, and the Search tab keep their own text, so each letter shows at once and only
