@@ -42,6 +42,8 @@ import { installAppContextMenu } from '@/components/context-menu';
 import { isDesktop } from '@/platform/desktop';
 import { setLiteCheck } from '@/platform/lite-flag';
 import { liteNow } from '@/platform/lite-now';
+import { setPassthroughCheck } from '@/player/audio-output';
+import { usePlaybackSettings } from '@/settings/playback';
 import { useLite } from '@/platform/use-lite';
 import { isTV } from '@/platform/tv';
 import { TV_PAGE_BG } from '@/lib/stack-options';
@@ -127,6 +129,8 @@ function Root({ session }: { session: boolean }) {
     setChannelLiteCheck(liteNow);
     setLiteCheck(liteNow);
   }, []);
+  // Android: the video engine reads "Send Dolby audio to a receiver" when it makes a player.
+  useEffect(() => setPassthroughCheck(() => usePlaybackSettings.getState().audioPassthrough), []);
   // Lite mode keeps the data of a closed page for 5 minutes, not 7 days.
   const lite = useLite();
   useEffect(() => applyLiteQueryCache(lite), [lite]);

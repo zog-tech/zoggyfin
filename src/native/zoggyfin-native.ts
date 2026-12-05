@@ -17,6 +17,11 @@ export function androidDecoders(): null {
 
 export function setAutoPictureInPicture(_enabled: boolean): void {}
 
+/** Web and the Mac app: no ExoPlayer, nothing to set. */
+export function setAudioPassthrough(_enabled: boolean): boolean {
+  return false;
+}
+
 /**
  * The Mac app: rewrites a fragmented MP4 download as a plain MP4 (the
  * AVFoundation step of iOS, through the Swift library of the nearby bridge).

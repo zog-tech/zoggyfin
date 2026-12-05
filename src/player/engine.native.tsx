@@ -8,9 +8,11 @@ import { createVideoPlayer, isPictureInPictureSupported, type VideoPlayer, type 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { Platform, type StyleProp, View, type ViewStyle } from 'react-native';
 
-import { setAutoPictureInPicture } from '@/native/zoggyfin-native';
+import { diag } from '@/lib/diag-store';
+import { setAudioPassthrough, setAutoPictureInPicture } from '@/native/zoggyfin-native';
 import { liteFlag } from '@/platform/lite-flag';
 
+import { audioOutputMode, passthroughChoice } from './audio-output';
 import { bufferInputOf, nativeBufferOptions } from './buffer-ahead';
 import { expoTrackId, fromExpoVideo } from './embedded-tracks';
 import { type EngineListener, type EngineSource, type EngineStatus, sourceHeaders, type VideoEngine, type VideoFit, type VideoTrackInfo } from './engine-types';
@@ -114,6 +116,10 @@ class NativeEngine implements VideoEngine {
 
   private ensurePlayer(): VideoPlayer {
     if (this.player) return this.player;
+    // Android: the patched ExoPlayer reads the passthrough choice when it is made (audio-output.ts).
+    const passthrough = passthroughChoice();
+    const applied = Platform.OS === 'android' && setAudioPassthrough(passthrough);
+    diag('video', 'audio-output', { mode: audioOutputMode(Platform.OS, passthrough, applied) });
     const p = createVideoPlayer(null);
     p.timeUpdateEventInterval = 0.5;
     p.staysActiveInBackground = true;

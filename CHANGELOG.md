@@ -412,6 +412,13 @@ first commit to today. All of it was built in the first weeks of the project.
 
 ### Fixed
 
+- **Android: Dolby channels that played at a few frames a second.** On some Android TVs
+  (a MediaTek TV was the case), a Live TV channel or a video with Dolby sound (AC3, E-AC3, Dolby
+  Atmos) played at 7 to 13 frames a second, while the same video with AAC sound played smoothly.
+  The player sent the Dolby sound to the TV as it was, and the TV's audio output reported a
+  wrong position, so the player dropped most video frames as late. The player now decodes Dolby
+  and DTS sound to PCM itself. With an AV receiver or a soundbar, turn on Settings, Playback,
+  "Send Dolby audio to a receiver" to send the sound as it is again. Needs a new native build.
 - **Typing in a search field no longer waits for the results.** The search fields of Live TV,
   Films and Series, and the Search tab keep their own text, so each letter shows at once and only
   the results wait for the page. On a TV stick, Live TV used to load the whole channel list and

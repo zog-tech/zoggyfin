@@ -65,6 +65,12 @@ export interface PlaybackSettings {
   fadeSeconds: number;
   /** TV: the top speed of a held Left or Right in the video player, 240 for 240× (`player/hold-seek.ts`). */
   holdSeekTop: number;
+  /**
+   * Android: "Send Dolby audio to a receiver". Off: the video player decodes
+   * AC3, E-AC3 and DTS to PCM. On: it sends them as they are, for an AV
+   * receiver or a soundbar (`player/audio-output.ts`). Off by default.
+   */
+  audioPassthrough: boolean;
 }
 
 const KEY = 'settings.playback.v1';
@@ -83,6 +89,7 @@ export const DEFAULT_PLAYBACK_SETTINGS: PlaybackSettings = {
   autoplaySimilar: true,
   fadeSeconds: 0,
   holdSeekTop: DEFAULT_HOLD_TOP,
+  audioPassthrough: false,
 };
 
 interface Store extends PlaybackSettings {
@@ -108,6 +115,7 @@ export const usePlaybackSettings = create<Store>((set, get) => ({
       autoplaySimilar: s.autoplaySimilar,
       fadeSeconds: s.fadeSeconds,
       holdSeekTop: s.holdSeekTop,
+      audioPassthrough: s.audioPassthrough,
     };
     writeJson(KEY, saved);
   },
