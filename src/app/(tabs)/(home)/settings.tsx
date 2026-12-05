@@ -44,6 +44,7 @@ import { QUALITY_OPTIONS, qualityLabel, SKIP_OPTIONS, usePlaybackSettings } from
 import { FADE_CHOICES, fadeLabel } from '@/player/audio/crossfade';
 import { HOLD_TOP_CHOICES, holdPaceLabel } from '@/player/hold-seek';
 import { audioSession } from '@/player/audio/session';
+import { offersAudioPassthrough } from '@/player/audio-output';
 import { iconSize, mediaColors, scaled, sizes, spacing, useStyles, useTheme } from '@/theme';
 import { useSidebarInset } from '@/theme/sidebar-inset';
 import { HAS_ACCESSORY, useTabBottomPadding } from '@/lib/tab-bar-inset';
@@ -340,10 +341,12 @@ function PlaybackSection() {
   const liteOptions: Option<LiteChoice>[] = LITE_CHOICES.map((v) => ({ value: v, label: v === 'auto' ? 'Auto: on for devices with little memory' : v === 'on' ? 'On' : 'Off' }));
   // Lite mode matters for small Android devices (TV sticks); it is not offered elsewhere.
   const liteRow = isTV || Platform.OS === 'android';
+  // Android: ExoPlayer decodes Dolby and DTS to PCM unless this is on (player/audio-output.ts).
+  const passthroughRow = offersAudioPassthrough(Platform.OS);
   return (
     <Group
       title="Playback"
-      footer={`Autoplay similar music adds songs like the last ones when the queue ends. Load the whole video ahead uses more data and memory. It helps on a slow or unstable connection. Nothing is kept after the player closes.${isTV ? ' Hold Left or Right on the remote to rewind or fast forward. The longer you hold, the faster it goes, up to the speed you choose.' : ''}${st.fadeSeconds > 0 ? ' The crossfade lines up the beat of the next song where it can (not in Lite mode).' : ''}${liteRow ? ' Lite mode uses less memory: no previews on Home, and a page you leave is closed.' : ''}`}>
+      footer={`Autoplay similar music adds songs like the last ones when the queue ends. Load the whole video ahead uses more data and memory. It helps on a slow or unstable connection. Nothing is kept after the player closes.${isTV ? ' Hold Left or Right on the remote to rewind or fast forward. The longer you hold, the faster it goes, up to the speed you choose.' : ''}${st.fadeSeconds > 0 ? ' The crossfade lines up the beat of the next song where it can (not in Lite mode).' : ''}${liteRow ? ' Lite mode uses less memory: no previews on Home, and a page you leave is closed.' : ''}${passthroughRow ? ' Send Dolby audio to a receiver sends Dolby and DTS sound as it is, for an AV receiver or a soundbar. Leave it off when the sound comes from the TV or the device. It applies to the next video.' : ''}`}>
       <SettingsRow icon="gauge" label="Quality on Wi-Fi" value={qualityLabel(st.wifiBitrate)} onPress={() => setPicker('wifi')} />
       {cellular ? (
         <SettingsRow icon="antenna.radiowaves.left.and.right" label="Quality on cellular" value={qualityLabel(st.cellularBitrate)} onPress={() => setPicker('cellular')} />
@@ -413,7 +416,7 @@ function PlaybackSection() {
         onPress={() => st.update({ loadWholeVideo: !st.loadWholeVideo })}
         role="switch"
         checked={st.loadWholeVideo}
-        last
+        last={!passthroughRow}
         trailing={
           <Switch
             value={st.loadWholeVideo}
@@ -425,6 +428,26 @@ function PlaybackSection() {
           />
         }
       />
+      {passthroughRow ? (
+        <SettingsRow
+          icon="speaker.wave.3.fill"
+          label="Send Dolby audio to a receiver"
+          onPress={() => st.update({ audioPassthrough: !st.audioPassthrough })}
+          role="switch"
+          checked={st.audioPassthrough}
+          last
+          trailing={
+            <Switch
+              value={st.audioPassthrough}
+              onValueChange={(v) => st.update({ audioPassthrough: v })}
+              trackColor={{ true: c.accent, false: c.surface3 }}
+              thumbColor={mediaColors.white}
+              {...webSwitchColors}
+              accessibilityLabel="Send Dolby audio to a receiver"
+            />
+          }
+        />
+      ) : null}
       <OptionSheet
         visible={sheet !== null}
         title={sheet?.title ?? ''}

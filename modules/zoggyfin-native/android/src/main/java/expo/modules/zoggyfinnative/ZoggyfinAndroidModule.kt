@@ -33,6 +33,9 @@ import java.nio.ByteBuffer
  *   MP4 with no index (no `sidx`). ExoPlayer cannot seek in it: every seek
  *   goes to 0. The function copies the samples into a plain MP4 (MediaMuxer,
  *   no new encoding), which ExoPlayer seeks in.
+ * - `setAudioPassthrough`: the "Send Dolby audio to a receiver" setting, for
+ *   the patched expo-video player (`ZoggyfinAudioOutput.kt` in
+ *   patches/expo-video), which reads it when it makes a player.
  */
 class ZoggyfinAndroidModule : Module() {
   /** Set by JavaScript while a video plays in the full player. */
@@ -51,6 +54,23 @@ class ZoggyfinAndroidModule : Module() {
 
     Function("setAutoPictureInPicture") { enabled: Boolean ->
       autoPictureInPicture = enabled
+    }
+
+    /**
+     * Saves the passthrough choice where the patched expo-video player reads it.
+     * True when it was saved. `apply()` updates the in-memory value at once, so
+     * the next player sees it.
+     */
+    Function("setAudioPassthrough") { enabled: Boolean ->
+      val context = appContext.reactContext
+      if (context == null) {
+        false
+      } else try {
+        context.getSharedPreferences(PLAYER_PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_AUDIO_PASSTHROUGH, enabled).apply()
+        true
+      } catch (e: RuntimeException) {
+        false
+      }
     }
 
     /** "done" (rewritten), "skipped" (not fragmented) or "failed" (the file stays as it was). */
@@ -275,6 +295,10 @@ class ZoggyfinAndroidModule : Module() {
 
   companion object {
     private const val TAG = "ZoggyfinAndroid"
+
+    /** Keep the same names in `ZoggyfinAudioOutput.kt` (patches/expo-video). */
+    private const val PLAYER_PREFS = "zoggyfin.player"
+    private const val KEY_AUDIO_PASSTHROUGH = "audioPassthrough"
 
     /** No Picture in Picture on "leave" before this time (elapsedRealtime ms). */
     @Volatile var pipHoldUntil = 0L

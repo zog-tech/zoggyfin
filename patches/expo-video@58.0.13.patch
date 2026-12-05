@@ -1,3 +1,203 @@
+diff --git a/android/src/main/java/expo/modules/video/player/VideoPlayer.kt b/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
+index 7ccce9681477328701755792fdc3bab09b428e30..7407fbff74c5d989c985c667ea0810fcc5924d4f 100644
+--- a/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
++++ b/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
+@@ -61,7 +61,8 @@ import kotlin.time.DurationUnit
+ @UnstableApi
+ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSource?, playerBuilderOptions: expo.modules.video.records.PlayerBuilderOptions? = null) : AutoCloseable, SharedObject(appContext), IntervalUpdateEmitter {
+   // This improves the performance of playing DRM-protected content
+-  private var renderersFactory = DefaultRenderersFactory(context)
++  // Zoggyfin: PCM audio unless passthrough is on, and the MediaTek output surface workaround (ZoggyfinRenderers.kt).
++  private var renderersFactory = ZoggyfinRenderersFactory(context, ZoggyfinAudioOutput.passthrough(context))
+     .forceEnableMediaCodecAsynchronousQueueing()
+     .setEnableDecoderFallback(true)
+   private val listeners: MutableList<WeakReference<VideoPlayerListener>> = mutableListOf()
+diff --git a/android/src/main/java/expo/modules/video/player/ZoggyfinAudioOutput.kt b/android/src/main/java/expo/modules/video/player/ZoggyfinAudioOutput.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..c5183d9a24b8a0cff14262b6b1013c1c53a8ade0
+--- /dev/null
++++ b/android/src/main/java/expo/modules/video/player/ZoggyfinAudioOutput.kt
+@@ -0,0 +1,81 @@
++package expo.modules.video.player
++
++import android.content.Context
++import androidx.media3.common.Format
++import androidx.media3.common.MimeTypes
++import androidx.media3.common.util.UnstableApi
++import androidx.media3.exoplayer.audio.AudioOffloadSupport
++import androidx.media3.exoplayer.audio.AudioSink
++import androidx.media3.exoplayer.audio.ForwardingAudioSink
++import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
++import java.util.concurrent.ConcurrentHashMap
++
++/**
++ * Zoggyfin: the audio output of the player.
++ *
++ * By default ExoPlayer sends encoded audio (AC3, E-AC3, DTS) to the output
++ * as it is ("passthrough") when the device says it can take it. On a MediaTek
++ * Android TV that went to a compressed offload output, which reported an
++ * unreliable playback position, and the TV's audioserver crashed on it once.
++ * So the player decodes encoded audio to PCM when the device has a decoder
++ * for it, unless the user turned passthrough on (Settings, Playback: "Send
++ * Dolby audio to a receiver"). A format with no decoder still goes out as
++ * passthrough when the output takes it. The app writes the choice to the
++ * shared preferences below (modules/zoggyfin-native,
++ * `ZoggyfinAndroidModule.setAudioPassthrough`) before it makes a player.
++ * A change applies to the next player. `ZoggyfinRenderersFactory` uses it.
++ */
++internal object ZoggyfinAudioOutput {
++  /** Keep the same names in modules/zoggyfin-native. */
++  private const val PREFS = "zoggyfin.player"
++  private const val KEY_PASSTHROUGH = "audioPassthrough"
++
++  fun passthrough(context: Context): Boolean = try {
++    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_PASSTHROUGH, false)
++  } catch (e: RuntimeException) {
++    false
++  }
++}
++
++/**
++ * Says no to an encoded format that the device can decode, so the audio
++ * renderer decodes it with a MediaCodec decoder and sends PCM. The order:
++ * a decoder exists, decode to PCM; no decoder but the output takes the
++ * format, passthrough; neither, unsupported (as in the default sink). Android
++ * has no software AC3 or E-AC3 decoder, so refusing a format with no decoder
++ * would leave the track with no way to play. PCM goes on to the default sink
++ * as before.
++ */
++@UnstableApi
++internal class PcmOnlyAudioSink(sink: AudioSink) : ForwardingAudioSink(sink) {
++  override fun supportsFormat(format: Format): Boolean = getFormatSupport(format) != AudioSink.SINK_FORMAT_UNSUPPORTED
++
++  override fun getFormatSupport(format: Format): Int =
++    if (decodesToPcm(format)) AudioSink.SINK_FORMAT_UNSUPPORTED else super.getFormatSupport(format)
++
++  override fun getFormatOffloadSupport(format: Format): AudioOffloadSupport =
++    if (decodesToPcm(format)) AudioOffloadSupport.DEFAULT_UNSUPPORTED else super.getFormatOffloadSupport(format)
++
++  /** True for an encoded format with a decoder on the device. */
++  private fun decodesToPcm(format: Format): Boolean {
++    val mime = format.sampleMimeType ?: return false
++    if (mime == MimeTypes.AUDIO_RAW) return false
++    return hasDecoder(format, mime)
++  }
++
++  private companion object {
++    /** The answer per MIME type: the sink asks often, and the decoders do not change while the app runs. */
++    private val decoders = ConcurrentHashMap<String, Boolean>()
++
++    fun hasDecoder(format: Format, mime: String): Boolean = decoders.getOrPut(mime) {
++      // E-AC3-JOC plays on an E-AC3 decoder and DTS-HD on a DTS decoder, as in MediaCodecAudioRenderer.
++      found(mime) || MediaCodecUtil.getAlternativeCodecMimeType(format)?.let { found(it) } == true
++    }
++
++    private fun found(mime: String): Boolean = try {
++      MediaCodecUtil.getDecoderInfos(mime, /* secure= */ false, /* tunneling= */ false).isNotEmpty()
++    } catch (e: MediaCodecUtil.DecoderQueryException) {
++      false
++    }
++  }
++}
+diff --git a/android/src/main/java/expo/modules/video/player/ZoggyfinRenderers.kt b/android/src/main/java/expo/modules/video/player/ZoggyfinRenderers.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..eb0ac4abecee6bffcba1a496dfc4f72d7b035b9d
+--- /dev/null
++++ b/android/src/main/java/expo/modules/video/player/ZoggyfinRenderers.kt
+@@ -0,0 +1,93 @@
++package expo.modules.video.player
++
++import android.content.Context
++import android.os.Handler
++import android.util.Log
++import androidx.media3.common.util.UnstableApi
++import androidx.media3.exoplayer.DefaultRenderersFactory
++import androidx.media3.exoplayer.Renderer
++import androidx.media3.exoplayer.audio.AudioSink
++import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
++import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
++import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
++import androidx.media3.exoplayer.video.VideoRendererEventListener
++import java.util.concurrent.ConcurrentHashMap
++
++/**
++ * Zoggyfin: the renderers of the player. The defaults, with two changes:
++ *
++ * - Audio: a sink that takes PCM only for formats the device can decode,
++ *   unless passthrough is on (`ZoggyfinAudioOutput.kt`).
++ * - Video: on MediaTek decoders, a new output surface releases the codec and
++ *   makes it again on that surface, instead of `MediaCodec.setOutputSurface`.
++ *   When the view's surface came after the codec started (on the placeholder
++ *   surface), the MediaTek TV decoder could not update its buffer usage on
++ *   the switch (`failed to set consumer usage`), stayed on a slow path that
++ *   copies every frame for the whole session, and played at 7 to 30 frames a
++ *   second. Media3 has this switch for decoders known to fail
++ *   (`codecNeedsSetOutputSurfaceWorkaround`); with it the codec also waits for
++ *   the real surface rather than starting on a placeholder (or, on Android
++ *   15+, on no surface). So the race between the view's surface and the codec
++ *   start no longer matters on these decoders. A surface change (mini player,
++ *   Picture in Picture) costs a codec restart from the last key frame.
++ */
++@UnstableApi
++internal class ZoggyfinRenderersFactory(context: Context, private val passthrough: Boolean) : DefaultRenderersFactory(context) {
++  override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink? {
++    // The default sink keeps float output and the playback speed settings of the factory.
++    val sink = super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams) ?: return null
++    return if (passthrough) sink else PcmOnlyAudioSink(sink)
++  }
++
++  override fun buildVideoRenderers(
++    context: Context,
++    extensionRendererMode: Int,
++    mediaCodecSelector: MediaCodecSelector,
++    enableDecoderFallback: Boolean,
++    eventHandler: Handler,
++    eventListener: VideoRendererEventListener,
++    allowedVideoJoiningTimeMs: Long,
++    out: ArrayList<Renderer>,
++  ) {
++    val start = out.size
++    // The defaults first, so any extension renderer stays where the factory puts it.
++    super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out)
++    for (i in start until out.size) {
++      if (out[i].javaClass != MediaCodecVideoRenderer::class.java) continue
++      // The same settings as the factory's own MediaCodecVideoRenderer (the experimental ones keep their defaults, as there).
++      val builder = MediaCodecVideoRenderer.Builder(context)
++        .setCodecAdapterFactory(codecAdapterFactory)
++        .setMediaCodecSelector(mediaCodecSelector)
++        .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
++        .setEnableDecoderFallback(enableDecoderFallback)
++        .setEventHandler(eventHandler)
++        .setEventListener(eventListener)
++        .setMaxDroppedFramesToNotify(MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
++      out[i] = MediaTekSurfaceVideoRenderer(builder)
++    }
++  }
++}
++
++/** Releases and makes the codec again on a surface change for MediaTek decoders (see `ZoggyfinRenderersFactory`). */
++@UnstableApi
++internal class MediaTekSurfaceVideoRenderer(builder: Builder) : MediaCodecVideoRenderer(builder) {
++  override fun codecNeedsSetOutputSurfaceWorkaround(name: String): Boolean {
++    if (isMediaTek(name)) {
++      // Media3 asks often (every few hundred ms while it plays): log each decoder once per process.
++      if (logged.add(name)) Log.i(TAG, "Surface workaround on for $name")
++      return true
++    }
++    return super.codecNeedsSetOutputSurfaceWorkaround(name)
++  }
++
++  // Android 15+: no codec without a surface either, so it starts on the view's surface.
++  override fun shouldUseDetachedSurface(codecInfo: MediaCodecInfo): Boolean =
++    !isMediaTek(codecInfo.name) && super.shouldUseDetachedSurface(codecInfo)
++
++  companion object {
++    private const val TAG = "ZoggyfinVideo"
++    private val logged: MutableSet<String> = ConcurrentHashMap.newKeySet()
++
++    fun isMediaTek(name: String): Boolean = name.startsWith("c2.mtk.", ignoreCase = true) || name.startsWith("OMX.MTK.", ignoreCase = true)
++  }
++}
 diff --git a/ios/NowPlayingManager.swift b/ios/NowPlayingManager.swift
 index a8f92a5f4599b8f8a348c6d104c77965afea0892..f0da5406eb54ca4d466849cc9b55b6c4808bc7fb 100644
 --- a/ios/NowPlayingManager.swift

@@ -38,6 +38,8 @@ interface ZoggyfinAndroidModule {
   decoders(): Record<string, unknown>;
   setAutoPictureInPicture(enabled: boolean): void;
   makeSeekableMp4?(path: string): Promise<string>;
+  /** Builds with the audio output fix (patches/expo-video) only. */
+  setAudioPassthrough?(enabled: boolean): boolean;
 }
 
 /** The Android part of the module (decoders, Picture in Picture on Home). Null on iOS and in older builds. */
@@ -84,6 +86,21 @@ export function setAutoPictureInPicture(enabled: boolean): void {
     android?.setAutoPictureInPicture(enabled);
   } catch {
     // An older build: no Picture in Picture on Home.
+  }
+}
+
+/**
+ * Android: the "Send Dolby audio to a receiver" setting, for the next video
+ * player that expo-video makes (its patched ExoPlayer reads it then). Off
+ * means the player decodes encoded audio to PCM. True when the build took
+ * the value; false on iOS and in older builds, whose players keep
+ * ExoPlayer's own choice.
+ */
+export function setAudioPassthrough(enabled: boolean): boolean {
+  try {
+    return typeof android?.setAudioPassthrough === 'function' ? android.setAudioPassthrough(enabled) === true : false;
+  } catch {
+    return false;
   }
 }
 

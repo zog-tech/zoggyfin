@@ -58,12 +58,15 @@ jest.mock('expo-video', () => ({
   isPictureInPictureSupported: () => false,
   VideoView: () => null,
 }));
-jest.mock('@/native/zoggyfin-native', () => ({ setAutoPictureInPicture: jest.fn() }));
+const mockSetAudioPassthrough = jest.fn((_on: boolean) => true);
+jest.mock('@/native/zoggyfin-native', () => ({ setAutoPictureInPicture: jest.fn(), setAudioPassthrough: (on: boolean) => mockSetAudioPassthrough(on) }));
 
 // eslint-disable-next-line import/first
 import { Platform } from 'react-native';
 // eslint-disable-next-line import/first
 import { getEngine } from '../engine.native';
+// eslint-disable-next-line import/first
+import { setPassthroughCheck } from '../audio-output';
 
 const SOURCE = { uri: 'https://media.example.org/a.mp4?q=high', isHls: false, title: 'A clip' };
 
@@ -164,6 +167,24 @@ describe('native engine: a new source on a player that has one', () => {
       t.p.fire('statusChange', { status: 'readyToPlay' });
       expect(t.p.currentTime).toBe(3);
     } finally {
+      jest.restoreAllMocks();
+    }
+  });
+
+  it('Android: a new player gets the passthrough choice before it is made', () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    try {
+      mockSetAudioPassthrough.mockClear();
+      setPassthroughCheck(() => true);
+      const t = setup();
+      off = t.off;
+      expect(mockSetAudioPassthrough).toHaveBeenCalledWith(true);
+      // The same player for another quality: nothing new to set.
+      mockSetAudioPassthrough.mockClear();
+      t.engine.load({ ...SOURCE, uri: 'https://media.example.org/a.mp4?q=low', startSeconds: 3 });
+      expect(mockSetAudioPassthrough).not.toHaveBeenCalled();
+    } finally {
+      setPassthroughCheck(() => false);
       jest.restoreAllMocks();
     }
   });
