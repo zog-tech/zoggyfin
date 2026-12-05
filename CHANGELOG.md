@@ -417,14 +417,20 @@ first commit to today. All of it was built in the first weeks of the project.
   and user agent fields sat under it, so you could not see what you typed. A TV page now scrolls
   the focused field above the keyboard while it shows, and leaves room at its end so the last
   field can come up. This applies to every TV form (sign-in, Live TV providers, extensions).
-- **Android: Dolby channels that played at a few frames a second.** On some Android TVs
-  (a MediaTek TV was the case), a Live TV channel or a video with Dolby sound (AC3, E-AC3, Dolby
-  Atmos) played at 7 to 13 frames a second, while the same video with AAC sound played smoothly.
-  The player sent the Dolby sound to the TV as it was, and the TV's audio output reported a
-  wrong position, so the player dropped most video frames as late. The player now decodes Dolby
-  and DTS sound to PCM itself when the device has a decoder for it. A device with no decoder still
-  sends the sound as it is, as before, when its output takes it. With an AV receiver or a soundbar, turn on Settings, Playback,
-  "Send Dolby audio to a receiver" to send the sound as it is again. Needs a new native build.
+- **Android TV: choppy video on MediaTek TVs when the video surface attached after the decoder
+  started.** On a MediaTek TV, a Live TV channel or a video sometimes played at 7 to 30 frames a
+  second for the whole session. When the video view's surface came after the decoder had
+  started, the decoder could not switch to it properly and copied every frame on a slow path.
+  Whether it happened depended on which came first. On MediaTek decoders the player now waits
+  for the view's surface before it starts the decoder, and starts the decoder again when the
+  surface changes (mini player, Picture in Picture). Needs a new native build.
+- **Android: Dolby sound is decoded on the device.** The player sent Dolby sound (AC3, E-AC3,
+  Dolby Atmos) and DTS to the TV as it was. On a MediaTek TV that went to an output that reported
+  an unreliable position, and the TV's audio service crashed on it once. The player now decodes
+  Dolby and DTS sound to PCM itself when the device has a decoder for it. A device with no decoder
+  still sends the sound as it is, as before, when its output takes it. With an AV receiver or a
+  soundbar, turn on Settings, Playback, "Send Dolby audio to a receiver" to send the sound as it
+  is again. Needs a new native build.
 - **Typing in a search field no longer waits for the results.** The search fields of Live TV,
   Films and Series, and the Search tab keep their own text, so each letter shows at once and only
   the results wait for the page. On a TV stick, Live TV used to load the whole channel list and

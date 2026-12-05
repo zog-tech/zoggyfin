@@ -2,9 +2,9 @@
  * How the video player sends audio to the device (Android, ExoPlayer).
  *
  * ExoPlayer on its own sends encoded audio (AC3, E-AC3, DTS) as it is
- * ("passthrough") when the device says it can take it. On some Android TVs
- * that output reports a bad position and the video drops most of its frames
- * (Dolby channels at 7 to 13 frames a second). So the patched player decodes
+ * ("passthrough") when the device says it can take it. On a MediaTek Android
+ * TV that went to a compressed offload output with an unreliable playback
+ * position, and the TV's audioserver crashed on it once. So the patched player decodes
  * encoded audio to PCM (`pcm`), unless the user turns on "Send Dolby audio to
  * a receiver" for an AV receiver or a soundbar (`passthrough`). iOS, the web,
  * the Mac app and Android builds without the patch keep the player's own
