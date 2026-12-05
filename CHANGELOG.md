@@ -412,6 +412,11 @@ first commit to today. All of it was built in the first weeks of the project.
 
 ### Fixed
 
+- **Android TV: the keyboard covered the field you typed in.** On a Google TV, the on-screen
+  keyboard covers the lower half of the screen. In the Xtream login form, the user name, password
+  and user agent fields sat under it, so you could not see what you typed. A TV page now scrolls
+  the focused field above the keyboard while it shows, and leaves room at its end so the last
+  field can come up. This applies to every TV form (sign-in, Live TV providers, extensions).
 - **Android: Dolby channels that played at a few frames a second.** On some Android TVs
   (a MediaTek TV was the case), a Live TV channel or a video with Dolby sound (AC3, E-AC3, Dolby
   Atmos) played at 7 to 13 frames a second, while the same video with AAC sound played smoothly.

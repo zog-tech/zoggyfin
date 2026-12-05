@@ -58,3 +58,17 @@ export function rowScrollOffset({ top, viewport, content, margin }: Omit<FocusSc
   if (next < viewport * 0.25) return 0;
   return Math.min(max, Math.max(0, next));
 }
+
+/**
+ * How much of a page the on-screen keyboard covers, from the page's top and
+ * height on screen and the keyboard's top (all in dp). Android TV keyboards
+ * (Gboard TV) float over the lower half of the app and the window does not
+ * shrink, so a focused field there sits under the keyboard. The page treats
+ * the covered part as gone: it scrolls in the part above the keyboard and
+ * pads its end by the covered height, so the last fields can come up. 0 when
+ * the window did shrink (the page ends above the keyboard) or no keyboard shows.
+ */
+export function keyboardOverlap({ pageTop, pageHeight, keyboardTop }: { pageTop: number; pageHeight: number; keyboardTop: number | null }): number {
+  if (keyboardTop === null || !(pageHeight > 0)) return 0;
+  return Math.round(Math.min(pageHeight, Math.max(0, pageTop + pageHeight - keyboardTop)));
+}

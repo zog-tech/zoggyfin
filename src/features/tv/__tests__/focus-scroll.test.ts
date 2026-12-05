@@ -1,4 +1,4 @@
-import { focusScrollOffset, rowScrollOffset } from '../focus-scroll';
+import { focusScrollOffset, keyboardOverlap, rowScrollOffset } from '../focus-scroll';
 
 // A 540 dp page with 2000 dp of content and an 80 dp margin.
 const page = { viewport: 540, content: 2000, margin: 80 };
@@ -51,5 +51,23 @@ describe('rowScrollOffset', () => {
   });
   it('stops at the end of the content', () => {
     expect(rowScrollOffset({ ...base, top: 2900 })).toBe(2500);
+  });
+});
+
+describe('keyboardOverlap', () => {
+  it('is the part of the page under a keyboard that floats over it', () => {
+    // A full-height TV page (1080 dp) and a keyboard from 600 dp down.
+    expect(keyboardOverlap({ pageTop: 0, pageHeight: 1080, keyboardTop: 600 })).toBe(480);
+    expect(keyboardOverlap({ pageTop: 100, pageHeight: 980, keyboardTop: 600.4 })).toBe(480);
+  });
+
+  it('is 0 with no keyboard, or when the window shrank above it', () => {
+    expect(keyboardOverlap({ pageTop: 0, pageHeight: 1080, keyboardTop: null })).toBe(0);
+    expect(keyboardOverlap({ pageTop: 0, pageHeight: 600, keyboardTop: 600 })).toBe(0);
+    expect(keyboardOverlap({ pageTop: 0, pageHeight: 0, keyboardTop: 600 })).toBe(0);
+  });
+
+  it('never covers more than the whole page', () => {
+    expect(keyboardOverlap({ pageTop: 700, pageHeight: 200, keyboardTop: 600 })).toBe(200);
   });
 });
