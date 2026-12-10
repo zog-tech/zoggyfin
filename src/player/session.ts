@@ -60,6 +60,7 @@ import {
 } from './external';
 import { parseVtt } from './vtt';
 import { LIVE_STALL_MS, type LiveRestarts, nextLiveRestart } from './live-restart';
+import { nextSlotCheck, slotGaveUpText, type SlotWait, slotWaitFor, slotWaitText } from './slot-wait';
 import { tsBridge } from '@/native/ts-bridge';
 
 interface Ctx {
@@ -234,6 +235,10 @@ class VideoSession {
   private liveRestarts: LiveRestarts | null = null;
   /** Runs out when the live stream that played waits for data too long (`LIVE_STALL_MS`). */
   private liveStallTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The wait for a free provider stream (`slot-wait.ts`): its title and start, kept over the restarts it makes. */
+  private slotWait: SlotWait | null = null;
+  /** Runs out when the player asks the provider again whether a stream is free. */
+  private slotTimer: ReturnType<typeof setTimeout> | null = null;
   /** The user paused this load: a live stall then waits for Play, it never restarts the channel. */
   private userPaused = false;
   /** The external title (IPTV film or episode, extension media) that loads or plays, with its stream forms. */
@@ -833,13 +838,63 @@ class VideoSession {
     // The provider may say why (every stream of the account in use): that text replaces the general one.
     const live = playerState().now?.live;
     const ch = live?.channels[live.index];
-    if (!a || a.unsupported || !live?.source.explainFailure || !ch) return;
-    void live.source.explainFailure(ch.id).then(
+    const source = live?.source;
+    if (!a || a.unsupported || !source?.explainFailure || !ch) return;
+    const explain = source.explainFailure.bind(source);
+    const current = () => this.liveAttempt === a && a.id === this.loadId && playerState().status === 'error';
+    void explain(ch.id).then(
       (why) => {
-        if (why && this.liveAttempt === a && a.id === this.loadId && playerState().status === 'error') setPlayerState({ error: why });
+        if (why && current()) this.waitForSlot(`live:${source.providerId}:${ch.id}`, why, () => explain(ch.id), () => this.retryLive(), current);
       },
       () => undefined,
     );
+  }
+
+  /**
+   * Every stream of the provider is in use (`reason`). The player cannot end
+   * a stream on the panel, so it asks the provider again (`check`) until one
+   * is free and then starts the title again (`restart`), for a limited time
+   * (`slot-wait.ts`). `current`: the failure still shows (no other load, no
+   * stop, no Try Again).
+   */
+  private waitForSlot(key: string, reason: string, check: () => Promise<string | null>, restart: () => void, current: () => boolean): void {
+    this.clearSlotTimer();
+    const wait = slotWaitFor(this.slotWait, key, Date.now());
+    this.slotWait = wait;
+    const schedule = () => {
+      const delay = nextSlotCheck(wait, Date.now());
+      if (delay === null) {
+        diag('video', 'slot-wait', { phase: 'gave-up' });
+        setPlayerState({ error: slotGaveUpText(reason) });
+        return;
+      }
+      setPlayerState({ error: slotWaitText(reason) });
+      this.slotTimer = setTimeout(() => {
+        this.slotTimer = null;
+        if (!current()) return;
+        void check().then(
+          (still) => {
+            if (!current()) return;
+            if (still) {
+              schedule();
+              return;
+            }
+            diag('video', 'slot-wait', { phase: 'free', waitedMs: Date.now() - wait.since });
+            restart();
+          },
+          () => {
+            if (current()) schedule();
+          },
+        );
+      }, delay);
+    };
+    diag('video', 'slot-wait', { phase: wait.since === Date.now() ? 'start' : 'again' });
+    schedule();
+  }
+
+  private clearSlotTimer(): void {
+    if (this.slotTimer) clearTimeout(this.slotTimer);
+    this.slotTimer = null;
   }
 
   /** Channel up (+1) or down (-1) in the list the channel was played from. */
@@ -1000,6 +1055,19 @@ class VideoSession {
     if (this.loadNextExternal()) return;
     const a = this.extAttempt;
     setPlayerState({ status: 'error', error: externalFailureText({ played: this.extPlayed, unsupported: a?.unsupported ?? null, error }), playing: false });
+    // An IPTV provider may say why (every stream of the account in use): then the player waits for a free one.
+    const external = playerState().now?.external;
+    const ref = external?.items[external.index];
+    const source = external?.source;
+    if (!a || a.unsupported || !source?.explainFailure || !ref) return;
+    const explain = source.explainFailure.bind(source);
+    const current = () => this.extAttempt === a && a.id === this.loadId && playerState().status === 'error';
+    void explain(ref).then(
+      (why) => {
+        if (why && current()) this.waitForSlot(`ext:${source.providerId}:${ref.kind}:${ref.id}`, why, () => explain(ref), () => this.restartExternal(), current);
+      },
+      () => undefined,
+    );
   }
 
   /** Gives the source the position of the external title that plays (not for a live stream). */
@@ -1648,6 +1716,7 @@ class VideoSession {
     // An external title keeps its position with its source (never on the Jellyfin server).
     if (st.now?.external) this.saveExternal(st.status === 'ended');
     this.extPlayed = false;
+    this.clearSlotTimer();
     this.engine.unload();
     if (reporter) {
       await reporter.stop({ positionTicks: secondsToTicks(position), isPaused: true });

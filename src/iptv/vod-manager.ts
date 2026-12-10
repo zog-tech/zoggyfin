@@ -18,7 +18,7 @@ import { iptvFiles } from './files';
 import type { IptvFiles } from './files-types';
 import { hashId } from './m3u';
 import { seasonsFromEpisodes } from './m3u-vod';
-import { ensureLoaded, providerById, refresh, streamPlatform, xtreamLogin } from './manager';
+import { ensureLoaded, explainFailure, providerById, refresh, streamPlatform, xtreamLogin } from './manager';
 import { readSecrets } from './secrets';
 import { iptvState } from './store';
 import { transport } from './transport';
@@ -448,6 +448,7 @@ function sourceFor(pid: string, playables: Map<string, Playable>): IptvSource {
         ? xtreamFilmStream({ id: ref.id, streamId: p.streamId, ext: p.ext }, login, streamPlatform, record.userAgent)
         : xtreamEpisodeStream({ id: ref.id, ext: p.ext }, login, streamPlatform, record.userAgent);
     },
+    explainFailure: () => explainFailure(pid),
     savePosition(ref, position, duration, ended) {
       setVodLists(pid, (l) =>
         withPosition(

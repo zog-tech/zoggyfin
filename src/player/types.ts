@@ -219,6 +219,12 @@ export interface ExternalSource {
   label?: string;
   /** Resolves the streams to try. Never throws: on failure, no candidates and a message. */
   resolve(ref: ExternalRef): Promise<ExternalStream>;
+  /**
+   * After every stream form failed: a clearer reason from the provider (all
+   * streams of the account in use), or null. Never throws, never holds a URL.
+   * The player then waits for a free stream (`slot-wait.ts`).
+   */
+  explainFailure?(ref: ExternalRef): Promise<string | null>;
   /** Saves where the title is (seconds), on the device. `ended`: it played to the end. */
   savePosition?(ref: ExternalRef, position: number, duration: number, ended: boolean): void;
   /** The id of the player's item for the title. Default: `iptv-vod:<providerId>:<kind>:<id>`. */

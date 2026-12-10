@@ -877,8 +877,8 @@ function sourceFor(providerId: string): LiveSource {
   };
 }
 
-/** Xtream: asks the panel whether every stream of the account is in use (`connectionLimitText`). */
-async function explainFailure(providerId: string): Promise<string | null> {
+/** Xtream: asks the panel whether every stream of the account is in use (`connectionLimitText`). Null when not, or for M3U. */
+export async function explainFailure(providerId: string): Promise<string | null> {
   const record = providerById(providerId);
   const login = record ? xtreamLogin(record, readSecrets(providerId)) : null;
   if (!record || !login) return null;

@@ -58,6 +58,8 @@ import { videoSession } from '../session';
 import { playerState } from '../store';
 // eslint-disable-next-line import/first
 import { LIVE_RESTART_LIMIT, LIVE_STALL_MS } from '../live-restart';
+// eslint-disable-next-line import/first
+import { SLOT_POLL_MS, SLOT_WAIT_MS, slotGaveUpText, slotWaitText } from '../slot-wait';
 
 const emit = (e: EngineEvent) => mockListener?.(e);
 const flush = async () => {
@@ -65,7 +67,8 @@ const flush = async () => {
 };
 
 const channel: LiveChannelRef = { id: '469444', name: 'USA Network', logo: null, number: 4192, group: 'US' };
-const explainFailure = jest.fn(async () => 'This provider allows 1 stream at a time, and all are in use.');
+const LIMIT = 'This provider allows 1 stream at a time, and it is in use.';
+const explainFailure = jest.fn<Promise<string | null>, [string]>(async () => LIMIT);
 const src: LiveSource = {
   providerId: 'p1',
   resolve: async () => ({ candidates: [{ url: 'http://panel.example/live/u/p/469444.m3u8', isHls: true }], userAgent: null, unsupported: null }),
@@ -93,6 +96,7 @@ beforeEach(async () => {
   await videoSession().stop();
   mockLoads.length = 0;
   jest.clearAllMocks();
+  explainFailure.mockImplementation(async () => LIMIT);
 });
 
 afterEach(() => {
@@ -150,7 +154,7 @@ describe('a live stream that stops', () => {
     await flush();
     expect(mockLoads).toHaveLength(1 + LIVE_RESTART_LIMIT);
     expect(playerState().status).toBe('error');
-    expect(playerState().error).toBe('This provider allows 1 stream at a time, and all are in use.');
+    expect(playerState().error).toBe(slotWaitText(LIMIT));
   });
 
   it('starts the channel again when the stream says it ended', async () => {
@@ -167,5 +171,60 @@ describe('a live stream that stops', () => {
     await videoSession().stop();
     await jest.advanceTimersByTimeAsync(LIVE_STALL_MS * 2);
     expect(mockLoads).toHaveLength(1);
+  });
+});
+
+describe('every stream of the provider in use', () => {
+  async function failToLoad(): Promise<void> {
+    await videoSession().playLive({ channels: [channel], index: 0, source: src });
+    await flush();
+    emit({ type: 'status', status: 'error', error: 'loading failed' });
+    await flush();
+  }
+
+  it('waits for a free stream, then starts the channel by itself', async () => {
+    await failToLoad();
+    expect(playerState().status).toBe('error');
+    expect(playerState().error).toBe(slotWaitText(LIMIT));
+    expect(mockLoads).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(SLOT_POLL_MS);
+    expect(mockLoads).toHaveLength(1);
+    explainFailure.mockImplementation(async () => null);
+    await jest.advanceTimersByTimeAsync(SLOT_POLL_MS);
+    await flush();
+    expect(mockLoads).toHaveLength(2);
+    expect(playerState().status).toBe('loading');
+  });
+
+  it('keeps one deadline over failed restarts, then says what to do', async () => {
+    await failToLoad();
+    explainFailure.mockImplementationOnce(async () => null);
+    await jest.advanceTimersByTimeAsync(SLOT_POLL_MS);
+    await flush();
+    // The free stream went to another device first: the restart fails again.
+    expect(mockLoads).toHaveLength(2);
+    emit({ type: 'status', status: 'error', error: 'loading failed' });
+    await flush();
+    expect(playerState().error).toBe(slotWaitText(LIMIT));
+    await jest.advanceTimersByTimeAsync(SLOT_WAIT_MS);
+    await flush();
+    expect(mockLoads).toHaveLength(2);
+    expect(playerState().error).toBe(slotGaveUpText(LIMIT));
+  });
+
+  it('a stop ends the wait', async () => {
+    await failToLoad();
+    await videoSession().stop();
+    explainFailure.mockImplementation(async () => null);
+    await jest.advanceTimersByTimeAsync(SLOT_POLL_MS * 3);
+    expect(mockLoads).toHaveLength(1);
+  });
+
+  it('shows the plain error when the provider says nothing', async () => {
+    explainFailure.mockImplementation(async () => null);
+    await failToLoad();
+    await jest.advanceTimersByTimeAsync(SLOT_POLL_MS * 3);
+    expect(mockLoads).toHaveLength(1);
+    expect(playerState().error).toBe('loading failed');
   });
 });
