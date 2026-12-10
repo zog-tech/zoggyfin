@@ -56,6 +56,8 @@ import { videoSession } from '../session';
 import { playerState } from '../store';
 // eslint-disable-next-line import/first
 import { useToastStore } from '@/lib/toast';
+// eslint-disable-next-line import/first
+import { SLOT_POLL_MS, slotWaitText } from '../slot-wait';
 
 const flush = async () => {
   for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
@@ -343,5 +345,31 @@ describe('external titles in the video session', () => {
       emit({ type: 'time', position: 201, buffered: 0 });
       expect(mockEngine.seekTo).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('an IPTV title when every stream of the provider is in use', () => {
+  const LIMIT = 'This provider allows 1 stream at a time, and it is in use.';
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('waits for a free stream, then starts the episode by itself', async () => {
+    jest.useFakeTimers();
+    let inUse = true;
+    const explainFailure = jest.fn(async () => (inUse ? LIMIT : null));
+    const src = source({ candidates: [{ url: `${BASE}/series/u/p/1.mkv`, isHls: false }] }, { explainFailure });
+    await videoSession().playExternal(request(src));
+    await jest.advanceTimersByTimeAsync(0);
+    expect(mockLoads).toHaveLength(1);
+    emit({ type: 'status', status: 'error', error: 'loading failed' });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(explainFailure).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1' }));
+    expect(playerState().error).toBe(slotWaitText(LIMIT));
+    inUse = false;
+    await jest.advanceTimersByTimeAsync(SLOT_POLL_MS);
+    expect(mockLoads).toHaveLength(2);
+    expect(mockLoads[1].uri).toBe(`${BASE}/series/u/p/1.mkv`);
   });
 });

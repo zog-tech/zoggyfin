@@ -13,6 +13,11 @@ first commit to today. All of it was built in the first weeks of the project.
 
 ### Added
 
+- **Wait for a free IPTV stream.** When every stream of an Xtream account is in use, a channel,
+  film or episode no longer only fails. The player asks the provider every 10 s and starts the
+  title when a stream is free, for up to 10 minutes. A panel can count a closed stream for
+  minutes, and the app cannot end it. Films and episodes now also say when the stream limit is
+  the reason.
 - **Auto mix.** Crossfade songs now lines up the beats where it can (no separate switch). The
   app finds the tempo and the beats of the end of the current song and the
   start of the next one, from about 45 s of each that the server sends (about 1 MB a song, also on
